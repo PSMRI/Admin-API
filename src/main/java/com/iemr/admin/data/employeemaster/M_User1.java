@@ -169,6 +169,38 @@ public class M_User1{
 	   @Expose
 	   @Column(name="ServiceProviderID")
 	 private Integer serviceProviderID;
+
+	   // Clinical Specialist doctor (Remote X-ray Review PRD): the extra details below are kept
+	   // only when isClinicianSpecialist is true
+	   @Expose
+	   @Column(name="IsClinicianSpecialist")
+	   private Boolean isClinicianSpecialist;
+
+	   @Expose
+	   @Column(name="WhatsAppNo")
+	   private String whatsAppNo;
+
+	   @Expose
+	   @Column(name="Place")
+	   private String place;
+
+	   // MCI / NMC registration number
+	   @Expose
+	   @Column(name="RegistrationNo")
+	   private String registrationNo;
+
+	   @Expose
+	   @Column(name="PlaceOfWork")
+	   private String placeOfWork;
+
+	   @Expose
+	   @Column(name="Specialisation")
+	   private String specialisation;
+
+	   // MEDICAL_OFFICER, CHEST_PHYSICIAN, RADIOLOGIST or OTHER
+	   @Expose
+	   @Column(name="SpecialistType")
+	   private String specialistType;
 	   
 	   
 	   
@@ -780,6 +812,62 @@ public class M_User1{
 
 
 
+
+	public Boolean getIsClinicianSpecialist() {
+		return isClinicianSpecialist;
+	}
+
+	public void setIsClinicianSpecialist(Boolean isClinicianSpecialist) {
+		this.isClinicianSpecialist = isClinicianSpecialist;
+	}
+
+	public String getWhatsAppNo() {
+		return whatsAppNo;
+	}
+
+	public void setWhatsAppNo(String whatsAppNo) {
+		this.whatsAppNo = whatsAppNo;
+	}
+
+	public String getPlace() {
+		return place;
+	}
+
+	public void setPlace(String place) {
+		this.place = place;
+	}
+
+	public String getRegistrationNo() {
+		return registrationNo;
+	}
+
+	public void setRegistrationNo(String registrationNo) {
+		this.registrationNo = registrationNo;
+	}
+
+	public String getPlaceOfWork() {
+		return placeOfWork;
+	}
+
+	public void setPlaceOfWork(String placeOfWork) {
+		this.placeOfWork = placeOfWork;
+	}
+
+	public String getSpecialisation() {
+		return specialisation;
+	}
+
+	public void setSpecialisation(String specialisation) {
+		this.specialisation = specialisation;
+	}
+
+	public String getSpecialistType() {
+		return specialistType;
+	}
+
+	public void setSpecialistType(String specialistType) {
+		this.specialistType = specialistType;
+	}
 
 	@Transient
 	private OutputMapper outputMapper = new OutputMapper();

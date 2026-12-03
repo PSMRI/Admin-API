@@ -441,7 +441,21 @@ public class M_UserServiceRoleMapping2 {
 	@Column(name = "VanID")
 	private Integer vanID;
 
+	// Clinical Specialist doctor (Remote X-ray Review PRD, FR-06): the camps (vans) the doctor reviews.
+	// Not a column: saved in m_clinical_specialist_camp_mapping. null = leave the doctor's camps as they are.
+	@Expose
+	@Transient
+	private List<Integer> vanIDs;
+
 	public M_UserServiceRoleMapping2() {
+	}
+
+	public List<Integer> getVanIDs() {
+		return vanIDs;
+	}
+
+	public void setVanIDs(List<Integer> vanIDs) {
+		this.vanIDs = vanIDs;
 	}
 
 	public M_UserServiceRoleMapping2(Integer userID, Integer roleID, Integer serviceID, Integer worklocationStateID,

@@ -30,7 +30,10 @@ import org.glassfish.jersey.client.ClientConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
@@ -39,6 +42,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
 import com.iemr.admin.data.employeemaster.M_Community;
 import com.iemr.admin.data.employeemaster.M_Designation;
 import com.iemr.admin.data.employeemaster.M_Gender;
@@ -57,6 +61,7 @@ import com.iemr.admin.data.employeemaster.V_Showuser;
 import com.iemr.admin.data.employeemaster.V_Userservicerolemapping;
 import com.iemr.admin.data.rolemaster.M_UserservicerolemappingForRoleProviderAdmin;
 import com.iemr.admin.data.rolemaster.UserRole;
+import com.iemr.admin.service.clinicalspecialist.ClinicalSpecialistUserService;
 import com.iemr.admin.service.employeemaster.EmployeeMasterInter;
 import com.iemr.admin.service.employeemaster.M_DesignationInter;
 import com.iemr.admin.service.employeemaster.USRAgentMappingService;
@@ -92,6 +97,9 @@ public class EmployeeMasterController {
 
 	@Autowired
 	private EmployeeMasterInter employeeMasterInter;
+
+	@Autowired
+	private ClinicalSpecialistUserService clinicalSpecialistUserService;
 
 	@Autowired
 	public void setServiceProvider_ServiceImpl(EmployeeMasterInter blockingInter) {
@@ -1346,7 +1354,7 @@ public class EmployeeMasterController {
 	@Operation(summary = "Create new user")
 	@RequestMapping(value = "/createNewUser", headers = "Authorization", method = { RequestMethod.POST }, produces = {
 			"application/json" })
-	public String createNewUser(@RequestBody String createNewUser, HttpServletRequest request) {
+	public ResponseEntity<String> createNewUser(@RequestBody String createNewUser, HttpServletRequest request) {
 		OutputResponse response = new OutputResponse();
 		logger.debug("request" + createNewUser);
 
@@ -1405,11 +1413,26 @@ public class EmployeeMasterController {
 			logger.error("Unexpected error:", e);
 			logger.error("create Provider Admin failed with exception " + e.getMessage(), e);
 			response.setError(e);
-
+			logger.debug("response" + response);
+			return ResponseEntity.status(createNewUserErrorStatus(e)).body(response.toString());
 		}
 
 		logger.debug("response" + response);
-		return response.toString();
+		return ResponseEntity.ok(response.toString());
+	}
+
+	/**
+	 * HTTP status for a failed /createNewUser, so callers that only look at the HTTP status (the Admin UI)
+	 * do not treat a failure as saved: 400 when the request itself is wrong (bad JSON, failed checks such
+	 * as the Clinical Specialist details, or values the database refuses, like an unknown
+	 * serviceProviderID or a taken user name), 500 for anything else.
+	 */
+	private static HttpStatus createNewUserErrorStatus(Exception e) {
+		if (e instanceof IllegalArgumentException || e instanceof JsonParseException
+				|| e instanceof DataIntegrityViolationException) {
+			return HttpStatus.BAD_REQUEST;
+		}
+		return HttpStatus.INTERNAL_SERVER_ERROR;
 	}
 
 	@Operation(summary = "Edit user details")
@@ -1424,6 +1447,8 @@ public class EmployeeMasterController {
 			M_User1 employeeMaster = InputMapper.gson().fromJson(editUserDetails, M_User1.class);
 			M_UserDemographics demographics = InputMapper.gson().fromJson(editUserDetails, M_UserDemographics.class);
 			M_User1 getIdforedit = employeeMasterInter.editData(employeeMaster.getUserID());
+			// Clinical Specialist doctor (isClinicianSpecialist = true): check and copy the extra details
+			clinicalSpecialistUserService.applyEdit(employeeMaster, getIdforedit);
 
 			getIdforedit.setTitleID(employeeMaster.getTitleID());
 			getIdforedit.setFirstName(employeeMaster.getFirstName());
@@ -1821,6 +1846,8 @@ public class EmployeeMasterController {
 						resDataMap1.setNikshayTUID(previl.getNikshayTUID());
 						resDataMap1.setNikshayFacilityID(previl.getNikshayFacilityID());
 						resDataMap1.setVanID(previl.getVanID());
+						// Clinical Specialist doctor: camps, saved in m_clinical_specialist_camp_mapping
+						resDataMap1.setVanIDs(previl.getVanIDs());
 						resList1.add(resDataMap1);
 					}
 
@@ -1897,6 +1924,8 @@ public class EmployeeMasterController {
 			usrRole.setNikshayTUID(pre.getNikshayTUID());
 			usrRole.setNikshayFacilityID(pre.getNikshayFacilityID());
 			usrRole.setVanID(pre.getVanID());
+			// Clinical Specialist doctor: camps, saved in m_clinical_specialist_camp_mapping
+			usrRole.setVanIDs(pre.getVanIDs());
 
 			if (pre.getTeleConsultation() != null) {
 				usrRole.setTeleConsultation(pre.getTeleConsultation());
