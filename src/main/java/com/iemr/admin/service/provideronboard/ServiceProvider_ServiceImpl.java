@@ -45,6 +45,9 @@ import com.iemr.admin.repository.provideronboard.M_UserservicerolemappingForRole
 import com.iemr.admin.repository.provideronboard.V_ShowprovideradminRepo;
 import com.iemr.admin.data.locationmaster.M_District;
 import com.iemr.admin.repo.locationmaster.MdistrictRepo;
+import com.iemr.admin.repo.locationmaster.DistrictBlockRepo;
+import com.iemr.admin.data.locationmaster.DistrictBlock;
+import java.util.LinkedHashMap;
 import com.iemr.admin.data.employeemaster.M_User1;
 import com.iemr.admin.repo.employeemaster.EmployeeMasterRepoo;
 import com.iemr.admin.to.blocking.LocationDetailTO;
@@ -70,6 +73,151 @@ public class ServiceProvider_ServiceImpl implements ServiceProvider_Service {
 
 	@Autowired
 	private EmployeeMasterRepoo employeeMasterRepoo;
+
+	@Autowired
+	private DistrictBlockRepo districtBlockRepo;
+
+	/**
+	 * Dropdown options for the logged-in provider admin, per serviceline:
+	 * states -> districts -> blocks the admin may choose.
+	 * A level not limited in the mapping (districtID / blockID null) is expanded to all
+	 * districts of the state / all blocks of the district.
+	 * Locks: State Admin = state, District Admin = state + district, Block Admin = all three.
+	 */
+	public Map<String, Object> getAdminLocationOptions(Integer userID, Integer serviceID) {
+		Map<String, Object> scope = getAdminLocationScope(userID, serviceID);
+		String permission = scope.get("adminPermissionType") == null ? ""
+				: scope.get("adminPermissionType").toString().toLowerCase();
+		boolean blockAdmin = permission.contains("block");
+		boolean districtAdmin = permission.contains("district");
+		boolean stateAdmin = !blockAdmin && !districtAdmin && permission.contains("state");
+
+		@SuppressWarnings("unchecked")
+		List<Map<String, Object>> locations = (List<Map<String, Object>>) scope.get("locations");
+
+		// states / districts that are not limited -> need full master lists
+		Set<Integer> expandStateIDs = new HashSet<>();
+		Set<Integer> expandDistrictIDs = new HashSet<>();
+		for (Map<String, Object> loc : locations) {
+			if (loc.get("districtID") == null && loc.get("stateID") != null) {
+				expandStateIDs.add((Integer) loc.get("stateID"));
+			} else if (loc.get("districtID") != null && loc.get("blockID") == null) {
+				expandDistrictIDs.add((Integer) loc.get("districtID"));
+			}
+		}
+		Map<Integer, List<Map<String, Object>>> districtsByState = new HashMap<>();
+		if (!expandStateIDs.isEmpty()) {
+			for (M_District d : mdistrictRepo.getAllDistrictByStateIds(expandStateIDs)) {
+				districtsByState.computeIfAbsent(d.getStateID(), k -> new ArrayList<>())
+						.add(option("districtID", d.getDistrictID(), "districtName", d.getDistrictName()));
+				expandDistrictIDs.add(d.getDistrictID());
+			}
+		}
+		Map<Integer, List<Map<String, Object>>> blocksByDistrict = new HashMap<>();
+		if (!expandDistrictIDs.isEmpty()) {
+			for (DistrictBlock b : districtBlockRepo.findAllByDistrictIds(expandDistrictIDs)) {
+				blocksByDistrict.computeIfAbsent(b.getDistrictID(), k -> new ArrayList<>())
+						.add(option("blockID", b.getBlockID(), "blockName", b.getBlockName()));
+			}
+		}
+
+		// serviceID -> stateID -> districtID -> blocks
+		Map<Integer, Map<String, Object>> services = new LinkedHashMap<>();
+		for (Map<String, Object> loc : locations) {
+			Integer sID = (Integer) loc.get("serviceID");
+			Map<String, Object> service = services.computeIfAbsent(sID, k -> {
+				Map<String, Object> s = new LinkedHashMap<>();
+				s.put("serviceID", loc.get("serviceID"));
+				s.put("serviceName", loc.get("serviceName"));
+				s.put("states", new LinkedHashMap<Integer, Map<String, Object>>());
+				return s;
+			});
+			@SuppressWarnings("unchecked")
+			Map<Integer, Map<String, Object>> states = (Map<Integer, Map<String, Object>>) service.get("states");
+			Integer stID = (Integer) loc.get("stateID");
+			Map<String, Object> state = states.computeIfAbsent(stID, k -> {
+				Map<String, Object> s = new LinkedHashMap<>();
+				s.put("stateID", loc.get("stateID"));
+				s.put("stateName", loc.get("stateName"));
+				s.put("providerServiceMapID", loc.get("providerServiceMapID"));
+				s.put("districts", new LinkedHashMap<Integer, Map<String, Object>>());
+				return s;
+			});
+			@SuppressWarnings("unchecked")
+			Map<Integer, Map<String, Object>> districts = (Map<Integer, Map<String, Object>>) state.get("districts");
+			Integer dID = (Integer) loc.get("districtID");
+			if (dID == null) {
+				// state not limited -> all districts of the state, all their blocks
+				for (Map<String, Object> d : districtsByState.getOrDefault(stID, new ArrayList<>())) {
+					Map<String, Object> district = new LinkedHashMap<>(d);
+					district.put("blocks", new LinkedHashMap<Integer, Map<String, Object>>());
+					putBlocks(district, blocksByDistrict.get(d.get("districtID")));
+					districts.putIfAbsent((Integer) d.get("districtID"), district);
+				}
+				continue;
+			}
+			Map<String, Object> district = districts.computeIfAbsent(dID, k -> {
+				Map<String, Object> m = option("districtID", loc.get("districtID"), "districtName", loc.get("districtName"));
+				m.put("blocks", new LinkedHashMap<Integer, Map<String, Object>>());
+				return m;
+			});
+			if (loc.get("blockID") == null) {
+				putBlocks(district, blocksByDistrict.get(dID));
+			} else {
+				putBlocks(district, List.of(option("blockID", loc.get("blockID"), "blockName", loc.get("blockName"))));
+			}
+		}
+
+		// maps keyed by id -> plain lists for the UI
+		List<Map<String, Object>> serviceList = new ArrayList<>();
+		for (Map<String, Object> service : services.values()) {
+			@SuppressWarnings("unchecked")
+			Map<Integer, Map<String, Object>> states = (Map<Integer, Map<String, Object>>) service.get("states");
+			List<Map<String, Object>> stateList = new ArrayList<>();
+			for (Map<String, Object> state : states.values()) {
+				@SuppressWarnings("unchecked")
+				Map<Integer, Map<String, Object>> districts = (Map<Integer, Map<String, Object>>) state.get("districts");
+				List<Map<String, Object>> districtList = new ArrayList<>();
+				for (Map<String, Object> district : districts.values()) {
+					@SuppressWarnings("unchecked")
+					Map<Integer, Map<String, Object>> blocks = (Map<Integer, Map<String, Object>>) district.get("blocks");
+					district.put("blocks", new ArrayList<>(blocks.values()));
+					districtList.add(district);
+				}
+				state.put("districts", districtList);
+				stateList.add(state);
+			}
+			service.put("states", stateList);
+			serviceList.add(service);
+		}
+
+		Map<String, Object> result = new LinkedHashMap<>();
+		result.put("userID", userID);
+		result.put("adminPermissionType", scope.get("adminPermissionType"));
+		result.put("stateLocked", stateAdmin || districtAdmin || blockAdmin);
+		result.put("districtLocked", districtAdmin || blockAdmin);
+		result.put("blockLocked", blockAdmin);
+		result.put("servicelines", serviceList);
+		return result;
+	}
+
+	private Map<String, Object> option(String idKey, Object id, String nameKey, Object name) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put(idKey, id);
+		m.put(nameKey, name);
+		return m;
+	}
+
+	private void putBlocks(Map<String, Object> district, List<Map<String, Object>> blocks) {
+		if (blocks == null) {
+			return;
+		}
+		@SuppressWarnings("unchecked")
+		Map<Integer, Map<String, Object>> target = (Map<Integer, Map<String, Object>>) district.get("blocks");
+		for (Map<String, Object> b : blocks) {
+			target.putIfAbsent((Integer) b.get("blockID"), b);
+		}
+	}
 
 	/**
 	 * All locations assigned to a provider admin in Provider Admin - Provider Mapping.

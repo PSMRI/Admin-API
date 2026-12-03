@@ -22,6 +22,8 @@
 package com.iemr.admin.repo.locationmaster;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
@@ -34,5 +36,8 @@ import com.iemr.admin.data.locationmaster.M_District;
 public interface MdistrictRepo  extends CrudRepository<M_District, Integer>{
 	@Query("SELECT u FROM M_District u WHERE u.stateID=:stateID AND deleted=false")
 	ArrayList<M_District> getAllDistrictByStateId(@Param("stateID") Integer stateID);
+
+	@Query("SELECT u FROM M_District u WHERE u.stateID IN (:stateIDs) AND u.deleted=false ORDER BY u.districtName")
+	List<M_District> getAllDistrictByStateIds(@Param("stateIDs") Collection<Integer> stateIDs);
 
 }

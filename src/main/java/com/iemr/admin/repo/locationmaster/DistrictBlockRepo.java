@@ -21,6 +21,7 @@
 */
 package com.iemr.admin.repo.locationmaster;
 
+import java.util.Collection;
 import java.util.List;
 
 import org.springframework.data.jpa.repository.Query;
@@ -38,6 +39,9 @@ public interface DistrictBlockRepo extends CrudRepository<DistrictBlock, Integer
 
 	@Query("select db from DistrictBlock db where  db.districtID=:districtID and db.deleted=false")
 	List<DistrictBlock> findall(@Param("districtID")Integer districtID);
+
+	@Query("select db from DistrictBlock db where db.districtID in (:districtIDs) and db.deleted=false order by db.blockName")
+	List<DistrictBlock> findAllByDistrictIds(@Param("districtIDs") Collection<Integer> districtIDs);
 	
 
 	

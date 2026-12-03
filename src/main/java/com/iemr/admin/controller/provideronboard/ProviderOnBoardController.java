@@ -2629,6 +2629,31 @@ public class ProviderOnBoardController {
 		return response.toString();
 	}
 
+	@Operation(summary = "Get state / district / block dropdown options for the logged-in provider admin")
+	@RequestMapping(value = "/m/role/locationOptions", headers = "Authorization", method = {
+			RequestMethod.POST }, produces = { "application/json" })
+	public String getAdminLocationOptions(@RequestBody String request) {
+		OutputResponse response = new OutputResponse();
+		logger.debug("locationOptions request " + request);
+		try {
+			JsonObject requestObj = JsonParser.parseString(request).getAsJsonObject();
+			if (!requestObj.has("userID") || requestObj.get("userID").isJsonNull()) {
+				response.setError(5000, "userID is required");
+				return response.toString();
+			}
+			Integer userID = requestObj.get("userID").getAsInt();
+			Integer serviceID = (requestObj.has("serviceID") && !requestObj.get("serviceID").isJsonNull())
+					? requestObj.get("serviceID").getAsInt()
+					: null;
+			Map<String, Object> options = serviceProvider_ServiceImpl.getAdminLocationOptions(userID, serviceID);
+			response.setResponse(new com.google.gson.GsonBuilder().serializeNulls().create().toJson(options));
+		} catch (Exception e) {
+			logger.error("getting admin location options failed with exception " + e.getMessage(), e);
+			response.setError(e);
+		}
+		return response.toString();
+	}
+
 	@Operation(summary = "Edit mapping provider admin to provider")
 	@RequestMapping(value = "/editmappingProviderAdmintoProvider", headers = "Authorization", method = {
 			RequestMethod.POST }, produces = { "application/json" })
