@@ -37,7 +37,6 @@ import jakarta.persistence.Transient;
 @Entity
 @Table(name="v_showuser")
 public class V_Showuser {
-	
 
 	   @Id
 	   @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -611,8 +610,6 @@ public class V_Showuser {
 	}
 
 
-	
-
 
 	public Integer getQualificationID() {
 		return qualificationID;
@@ -743,8 +740,6 @@ public class V_Showuser {
 	}
 
 
-	
-
 
 	public String getModifiedBy() {
 		return modifiedBy;
@@ -755,9 +750,6 @@ public class V_Showuser {
 		this.modifiedBy = modifiedBy;
 	}
 
-
-	
-	
 
 
 	public Timestamp getdOB() {
@@ -860,8 +852,7 @@ public class V_Showuser {
 	}
 	
 	
-	
-	
+
 	public String getRemarks() {
 		return remarks;
 	}
@@ -870,7 +861,6 @@ public class V_Showuser {
 	public void setRemarks(String remarks) {
 		this.remarks = remarks;
 	}
-
 
 
 
@@ -885,8 +875,6 @@ public class V_Showuser {
 
 	 
 
-
-
 	public String getContactNo() {
 		return contactNo;
 	}
@@ -895,12 +883,6 @@ public class V_Showuser {
 	public void setContactNo(String contactNo) {
 		this.contactNo = contactNo;
 	}
-	
-	
-	
-
-
-
 
 
 	public Integer getServiceProviderID() {
@@ -911,15 +893,6 @@ public class V_Showuser {
 	public void setServiceProviderID(Integer serviceProviderID) {
 		this.serviceProviderID = serviceProviderID;
 	}
-	
-	
-	
-
-
-
-
-
-
 
 
 	public Integer getDistrictID() {

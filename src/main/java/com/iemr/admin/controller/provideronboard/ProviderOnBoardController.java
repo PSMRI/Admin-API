@@ -90,6 +90,7 @@ import com.iemr.admin.to.SubCat2;
 import com.iemr.admin.to.SubServiceTO;
 import com.iemr.admin.to.SubServiceTO2;
 import com.iemr.admin.to.blocking.BlockingTO;
+import com.iemr.admin.to.blocking.LocationDetailTO;
 import com.iemr.admin.utils.exception.IEMRException;
 import com.iemr.admin.utils.mapper.InputMapper;
 import com.iemr.admin.utils.response.OutputResponse;
@@ -2560,6 +2561,7 @@ public class ProviderOnBoardController {
 			Integer[] ProviderServiceMapID = null;
 			for (BlockingTO blockingto : blockingto2) {
 				ProviderServiceMapID = blockingto.getServiceProviderMapID1();
+				List<LocationDetailTO> locationDetails = blockingto.getLocationDetails();
 				M_UserservicerolemappingForRole providerDetails = createServiceProvider.get(x);
 				for (int i = 0; i < ProviderServiceMapID.length; i++) {
 					resDataMap = new M_UserservicerolemappingForRole();
@@ -2567,6 +2569,13 @@ public class ProviderOnBoardController {
 					resDataMap.setRoleID(11);
 					resDataMap.setProviderServiceMapID(ProviderServiceMapID[i]);
 					resDataMap.setCreatedBy(providerDetails.getCreatedBy());
+					// District / Block admin: location is index aligned with serviceProviderMapID1
+					if (locationDetails != null && i < locationDetails.size() && locationDetails.get(i) != null) {
+						LocationDetailTO location = locationDetails.get(i);
+						resDataMap.setDistrictID(location.getDistrictID());
+						resDataMap.setBlockID(location.getBlockID());
+						resDataMap.setBlockName(location.getBlockName());
+					}
 					resList.add(resDataMap);
 				}
 				x++;
@@ -2601,6 +2610,12 @@ public class ProviderOnBoardController {
 					.getPADataForEdit(serviceProvider_Model.getuSRMappingID());
 			getdataforedit.setProviderServiceMapID(serviceProvider_Model.getProviderServiceMapID());
 			getdataforedit.setModifiedBy(serviceProvider_Model.getModifiedBy());
+			// District / Block admin: update location only when UI sends it (state level edit keeps existing)
+			if (serviceProvider_Model.getDistrictID() != null) {
+				getdataforedit.setDistrictID(serviceProvider_Model.getDistrictID());
+				getdataforedit.setBlockID(serviceProvider_Model.getBlockID());
+				getdataforedit.setBlockName(serviceProvider_Model.getBlockName());
+			}
 			M_UserservicerolemappingForRole saveEditedData = serviceProvider_ServiceImpl
 					.insertEditedData(getdataforedit);
 			response.setResponse(saveEditedData.toString());

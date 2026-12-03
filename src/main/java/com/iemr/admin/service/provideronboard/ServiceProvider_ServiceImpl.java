@@ -22,6 +22,9 @@
 package com.iemr.admin.service.provideronboard;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 
@@ -40,6 +43,8 @@ import com.iemr.admin.repository.provideronboard.IemrServiceRepository1;
 import com.iemr.admin.repository.provideronboard.M_ProviderServiceMappingRepo;
 import com.iemr.admin.repository.provideronboard.M_UserservicerolemappingForRoleRepo;
 import com.iemr.admin.repository.provideronboard.V_ShowprovideradminRepo;
+import com.iemr.admin.data.locationmaster.M_District;
+import com.iemr.admin.repo.locationmaster.MdistrictRepo;
 
 @Service
 public class ServiceProvider_ServiceImpl implements ServiceProvider_Service {
@@ -56,6 +61,9 @@ public class ServiceProvider_ServiceImpl implements ServiceProvider_Service {
 	
 	@Autowired
 	private M_UserservicerolemappingForRoleRepo m_UserservicerolemappingForRoleRepo;
+
+	@Autowired
+	private MdistrictRepo mdistrictRepo;
 
 	@Autowired
 	private IemrServiceRepository1 iemrServiceRepository1;
@@ -156,6 +164,52 @@ public class ServiceProvider_ServiceImpl implements ServiceProvider_Service {
 
 	public ArrayList<V_Showprovideradmin> getProviderAdmins() {
 		ArrayList<V_Showprovideradmin> data=v_ShowprovideradminRepo.getAllProviderAdmin();
+		try {
+			setDistrictAndBlockDetails(data);
+		} catch (Exception e) {
+			// list must still load even if location enrichment fails
+			logger.error("Error while setting district/block for provider admin mapping: " + e.getMessage(), e);
+		}
 		return data;
+	}
+
+	/* District / Block level provider admin mapping: v_showprovideradmin does not carry
+	   DistrictID / Blockid, so they are read from m_userservicerolemapping by USRMappingID */
+	private void setDistrictAndBlockDetails(List<V_Showprovideradmin> data) {
+		if (data == null || data.isEmpty()) {
+			return;
+		}
+		Set<Integer> usrMappingIDs = new HashSet<>();
+		for (V_Showprovideradmin row : data) {
+			if (row.getuSRMappingID() != null) {
+				usrMappingIDs.add(row.getuSRMappingID());
+			}
+		}
+		Map<Integer, M_UserservicerolemappingForRole> mappingById = new HashMap<>();
+		Set<Integer> districtIDs = new HashSet<>();
+		for (M_UserservicerolemappingForRole mapping : m_UserservicerolemappingForRoleRepo.findAllById(usrMappingIDs)) {
+			if (mapping.getDistrictID() != null || mapping.getBlockID() != null) {
+				mappingById.put(mapping.getuSRMappingID(), mapping);
+				if (mapping.getDistrictID() != null) {
+					districtIDs.add(mapping.getDistrictID());
+				}
+			}
+		}
+		if (mappingById.isEmpty()) {
+			return;
+		}
+		Map<Integer, String> districtNames = new HashMap<>();
+		for (M_District district : mdistrictRepo.findAllById(districtIDs)) {
+			districtNames.put(district.getDistrictID(), district.getDistrictName());
+		}
+		for (V_Showprovideradmin row : data) {
+			M_UserservicerolemappingForRole mapping = mappingById.get(row.getuSRMappingID());
+			if (mapping != null) {
+				row.setDistrictID(mapping.getDistrictID());
+				row.setDistrictName(districtNames.get(mapping.getDistrictID()));
+				row.setBlockID(mapping.getBlockID());
+				row.setBlockName(mapping.getBlockName());
+			}
+		}
 	}
 }
