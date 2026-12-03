@@ -2604,6 +2604,31 @@ public class ProviderOnBoardController {
 
 	}
 
+	@Operation(summary = "Get states / districts / blocks assigned to a provider admin")
+	@RequestMapping(value = "/m/role/locationScope", headers = "Authorization", method = {
+			RequestMethod.POST }, produces = { "application/json" })
+	public String getAdminLocationScope(@RequestBody String request) {
+		OutputResponse response = new OutputResponse();
+		logger.debug("locationScope request " + request);
+		try {
+			JsonObject requestObj = JsonParser.parseString(request).getAsJsonObject();
+			if (!requestObj.has("userID") || requestObj.get("userID").isJsonNull()) {
+				response.setError(5000, "userID is required");
+				return response.toString();
+			}
+			Integer userID = requestObj.get("userID").getAsInt();
+			Integer serviceID = (requestObj.has("serviceID") && !requestObj.get("serviceID").isJsonNull())
+					? requestObj.get("serviceID").getAsInt()
+					: null;
+			Map<String, Object> scope = serviceProvider_ServiceImpl.getAdminLocationScope(userID, serviceID);
+			response.setResponse(new com.google.gson.GsonBuilder().serializeNulls().create().toJson(scope));
+		} catch (Exception e) {
+			logger.error("getting admin location scope failed with exception " + e.getMessage(), e);
+			response.setError(e);
+		}
+		return response.toString();
+	}
+
 	@Operation(summary = "Edit mapping provider admin to provider")
 	@RequestMapping(value = "/editmappingProviderAdmintoProvider", headers = "Authorization", method = {
 			RequestMethod.POST }, produces = { "application/json" })

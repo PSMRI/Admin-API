@@ -72,6 +72,38 @@ public class ServiceProvider_ServiceImpl implements ServiceProvider_Service {
 	private EmployeeMasterRepoo employeeMasterRepoo;
 
 	/**
+	 * All locations assigned to a provider admin in Provider Admin - Provider Mapping.
+	 * serviceID null = every serviceline of the admin.
+	 */
+	public Map<String, Object> getAdminLocationScope(Integer userID, Integer serviceID) {
+		Map<String, Object> result = new HashMap<>();
+		M_User1 user = employeeMasterRepoo.findByUserID(userID);
+		result.put("userID", userID);
+		result.put("adminPermissionType", user != null ? user.getAdminPermissionType() : null);
+		List<Map<String, Object>> locations = new ArrayList<>();
+		for (Object[] row : m_UserservicerolemappingForRoleRepo.getAdminLocationScope(userID, serviceID)) {
+			Map<String, Object> location = new HashMap<>();
+			location.put("uSRMappingID", toInteger(row[0]));
+			location.put("providerServiceMapID", toInteger(row[1]));
+			location.put("serviceID", toInteger(row[2]));
+			location.put("serviceName", row[3]);
+			location.put("stateID", toInteger(row[4]));
+			location.put("stateName", row[5]);
+			location.put("districtID", toInteger(row[6]));
+			location.put("districtName", row[7]);
+			location.put("blockID", toInteger(row[8]));
+			location.put("blockName", row[9]);
+			locations.add(location);
+		}
+		result.put("locations", locations);
+		return result;
+	}
+
+	private Integer toInteger(Object value) {
+		return value == null ? null : ((Number) value).intValue();
+	}
+
+	/**
 	 * Validates one provider admin mapping row against the admin's adminPermissionType:
 	 * National Admin / no type -> states only (no rule here)
 	 * State Admin    -> one state, one or more districts
