@@ -45,6 +45,9 @@ import com.iemr.admin.repository.provideronboard.M_UserservicerolemappingForRole
 import com.iemr.admin.repository.provideronboard.V_ShowprovideradminRepo;
 import com.iemr.admin.data.locationmaster.M_District;
 import com.iemr.admin.repo.locationmaster.MdistrictRepo;
+import com.iemr.admin.data.employeemaster.M_User1;
+import com.iemr.admin.repo.employeemaster.EmployeeMasterRepoo;
+import com.iemr.admin.to.blocking.LocationDetailTO;
 
 @Service
 public class ServiceProvider_ServiceImpl implements ServiceProvider_Service {
@@ -64,6 +67,57 @@ public class ServiceProvider_ServiceImpl implements ServiceProvider_Service {
 
 	@Autowired
 	private MdistrictRepo mdistrictRepo;
+
+	@Autowired
+	private EmployeeMasterRepoo employeeMasterRepoo;
+
+	/**
+	 * Validates one provider admin mapping row against the admin's adminPermissionType:
+	 * National Admin / no type -> states only (no rule here)
+	 * State Admin    -> one state, one or more districts
+	 * District Admin -> one state, one district, one or more blocks
+	 * Block Admin    -> one state, one district, exactly one block
+	 * @return error message, or null when the row is valid
+	 */
+	public String validateLocationMapping(Integer userID, List<LocationDetailTO> locations) {
+		if (userID == null) {
+			return null;
+		}
+		M_User1 user = employeeMasterRepoo.findByUserID(userID);
+		String permission = (user == null || user.getAdminPermissionType() == null) ? ""
+				: user.getAdminPermissionType().toLowerCase();
+		boolean blockAdmin = permission.contains("block");
+		boolean districtAdmin = permission.contains("district");
+		boolean stateAdmin = !blockAdmin && !districtAdmin && permission.contains("state");
+		if (!blockAdmin && !districtAdmin && !stateAdmin) {
+			return null;
+		}
+		if (locations == null || locations.isEmpty()) {
+			return "Location details are required for " + user.getAdminPermissionType();
+		}
+		Set<Integer> stateIDs = new HashSet<>();
+		Set<Integer> districtIDs = new HashSet<>();
+		for (LocationDetailTO location : locations) {
+			if (location == null || location.getDistrictID() == null) {
+				return "District is required for " + user.getAdminPermissionType();
+			}
+			if ((blockAdmin || districtAdmin) && location.getBlockID() == null) {
+				return "Block is required for " + user.getAdminPermissionType();
+			}
+			stateIDs.add(location.getStateID());
+			districtIDs.add(location.getDistrictID());
+		}
+		if (stateIDs.size() > 1) {
+			return user.getAdminPermissionType() + " can be mapped to only one state";
+		}
+		if ((blockAdmin || districtAdmin) && districtIDs.size() > 1) {
+			return user.getAdminPermissionType() + " can be mapped to only one district";
+		}
+		if (blockAdmin && locations.size() > 1) {
+			return user.getAdminPermissionType() + " can be mapped to only one block";
+		}
+		return null;
+	}
 
 	@Autowired
 	private IemrServiceRepository1 iemrServiceRepository1;

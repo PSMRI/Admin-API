@@ -2559,6 +2559,15 @@ public class ProviderOnBoardController {
 			List<M_UserservicerolemappingForRole> resList = new ArrayList<M_UserservicerolemappingForRole>();
 			int x = 0;
 			Integer[] ProviderServiceMapID = null;
+			// adminPermissionType based State / District / Block rules
+			for (int r = 0; r < blockingto2.size(); r++) {
+				String validationError = serviceProvider_ServiceImpl.validateLocationMapping(
+						createServiceProvider.get(r).getUserID(), blockingto2.get(r).getLocationDetails());
+				if (validationError != null) {
+					response.setError(5000, validationError);
+					return response.toString();
+				}
+			}
 			for (BlockingTO blockingto : blockingto2) {
 				ProviderServiceMapID = blockingto.getServiceProviderMapID1();
 				List<LocationDetailTO> locationDetails = blockingto.getLocationDetails();
