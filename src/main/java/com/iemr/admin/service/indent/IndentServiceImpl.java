@@ -321,7 +321,11 @@ public class IndentServiceImpl implements IndentService {
 		if (request == null) {
 			throw IndentException.badRequest("Request body is required");
 		}
-		StoreContext store = access.resolveStore(userId, request.getUsrMappingId());
+		// admin screens send the From / To store of /indent/adminHierarchy; others use their store mapping
+		StoreContext store = request.getFromFacilityId() != null
+				? access.resolveHierarchyStore(userId, request.getServiceID(), request.getFromFacilityId(),
+						request.getToFacilityId(), request.getToUserID())
+				: access.resolveStore(userId, request.getUsrMappingId());
 		access.requireRequester(store, "raise an indent");
 		requireParentStore(store);
 		ValidLines valid = validateSave(request);
@@ -355,6 +359,7 @@ public class IndentServiceImpl implements IndentService {
 		}
 		indent.setIndentType(type);
 		indent.setToFacilityId(store.parentFacilityId);
+		indent.setToUserId(request.getToUserID());
 		indent.setProviderServiceMapId(store.providerServiceMapId);
 		indent.setStoreManagerId(store.storeManagerId);
 		indent.setStoreManagerName(store.storeManagerName);
@@ -392,10 +397,20 @@ public class IndentServiceImpl implements IndentService {
 	@Override
 	@Transactional
 	public String submit(Integer userId, Integer usrMappingId, Integer indentId) {
-		StoreContext store = access.resolveStore(userId, usrMappingId);
+		Indent indent = loadIndent(indentId);
+		StoreContext store;
+		try {
+			store = access.resolveStore(userId, usrMappingId);
+		} catch (IndentException e) {
+			if (e.getStatusCode() != IndentException.FORBIDDEN) {
+				throw e;
+			}
+			// admin without an Inventory store: the indent's own From / To store, checked against the hierarchy
+			store = access.resolveHierarchyStore(userId, null, indent.getFromFacilityId(), indent.getToFacilityId(),
+					indent.getToUserId());
+		}
 		access.requireRequester(store, "submit an indent");
 		requireParentStore(store);
-		Indent indent = loadIndent(indentId);
 		if (!Objects.equals(indent.getFromFacilityId(), store.facilityId)) {
 			throw IndentException.forbidden("This indent was not raised by your store");
 		}
@@ -1259,9 +1274,6 @@ public class IndentServiceImpl implements IndentService {
 						(assets ? "This asset" : "This item") + " is already added on line " + (keyIndex.get(key) + 1)));
 			} else {
 				keyIndex.put(key, k);
-			}
-			if (assets && trimToNull(l.getAssetModel()) == null) {
-				errors.add(IndentFieldError.line(k, itemId, assetId, "assetModel", "Asset model is mandatory"));
 			}
 			BigDecimal q = l.getRequestedQty();
 			if (q == null || q.signum() <= 0) {

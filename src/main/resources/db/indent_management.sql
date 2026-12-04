@@ -90,6 +90,18 @@ SET @ddl := IF(@idx_exists = 0,
 PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- ---------------------------------------------------------------------
+-- 1c. Admin above who gets the indent (admin screens send toUserID)
+-- ---------------------------------------------------------------------
+SET @col_exists := (SELECT COUNT(*) FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE()
+                      AND TABLE_NAME = 't_indent_request'
+                      AND COLUMN_NAME = 'ToUserID');
+SET @ddl := IF(@col_exists = 0,
+    'ALTER TABLE t_indent_request ADD COLUMN ToUserID INT NULL COMMENT ''m_user.UserID of the admin above who gets the indent'' AFTER ToFacilityID',
+    'SELECT ''t_indent_request.ToUserID already exists''');
+PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- ---------------------------------------------------------------------
 -- 2. Indent lines
 -- ---------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS t_indent_item (
