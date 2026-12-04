@@ -46,4 +46,7 @@ public interface M_itemfacilitymappingInter{
 
 	Integer deleteItemStoreMapping(M_itemfacilitymapping storeID);
 
+	/** Change only the threshold of an existing mapping (null clears it). */
+	Integer updateThreshold(Integer itemFacilityMapID, Integer thresholdLevel, String modifiedBy);
+
 }

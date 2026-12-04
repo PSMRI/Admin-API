@@ -71,6 +71,10 @@ public class M_itemfacilitymapping {
 	@Expose
 	@Column(name = "ProviderServiceMapID")
 	private Integer providerServiceMapID;
+	/** Minimum stock level of this item in this store (null = no threshold). Used by Indent. */
+	@Expose
+	@Column(name = "ThresholdLevel")
+	private Integer thresholdLevel;
 	@Expose
 	@Column(name = "Deleted", insertable = false, updatable = true)
 	private Boolean deleted;
@@ -128,6 +132,12 @@ public class M_itemfacilitymapping {
         this.discontinued=discontinued;
         this.itemCategoryID=itemCategoryID;
  }
+
+	public M_itemfacilitymapping(Integer itemID, String itemName, Boolean discontinued, Integer itemCategoryID,
+			Integer thresholdLevel) {
+		this(itemID, itemName, discontinued, itemCategoryID);
+		this.thresholdLevel = thresholdLevel;
+	}
 	
 
 	

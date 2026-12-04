@@ -1,0 +1,320 @@
+/*
+* AMRIT – Accessible Medical Records via Integrated Technology
+* Integrated EHR (Electronic Health Records) Solution
+*
+* Copyright (C) "Piramal Swasthya Management and Research Institute"
+*
+* This file is part of AMRIT.
+*
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+*
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+* GNU General Public License for more details.
+*
+* You should have received a copy of the GNU General Public License
+* along with this program.  If not, see https://www.gnu.org/licenses/.
+*/
+package com.iemr.admin.service.indent;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import com.iemr.admin.repo.indent.IndentLookupDao;
+
+import jakarta.annotation.PostConstruct;
+
+/**
+ * Who is the caller, which store do they act for, and what may they do.
+ *
+ * <p>Role and store come from m_UserServiceRoleMapping for the Inventory service
+ * line. A store match alone is never enough: admins and viewers can be mapped
+ * to the same store.</p>
+ *
+ * <p>Roles are recognised by m_role.RoleID when {@code inventory.indent.*-role-ids} are
+ * configured (recommended), otherwise by the exact role name (case-insensitive) in
+ * {@code inventory.indent.*-roles}. No pattern matching: renaming a role, or a test role
+ * that merely contains "Store Manager", does not grant anything.</p>
+ *
+ * <ul>
+ * <li>Requester (save, submit, deleteDraft, cancel, raised): Block / TU Store User,
+ * District / State Store Manager, and the store must have a parent store.</li>
+ * <li>Approver (forApproval, action, pendingAlerts, alertCount, forTransfer, transfer
+ * against an indent): District / State / National Store Manager.</li>
+ * <li>Register and export: any mapped role; own store and below; top store and global roles: all.</li>
+ * </ul>
+ */
+@Component
+public class IndentAccess {
+
+	private static final Logger LOG = LoggerFactory.getLogger(IndentAccess.class);
+
+	/** m_role.RoleID lists (comma separated). When set, they replace the name lists. */
+	@Value("${inventory.indent.requester-role-ids:}")
+	private String requesterRoleIds;
+
+	@Value("${inventory.indent.approver-role-ids:}")
+	private String approverRoleIds;
+
+	@Value("${inventory.indent.price-role-ids:}")
+	private String priceRoleIds;
+
+	@Value("${inventory.indent.global-role-ids:}")
+	private String globalRoleIds;
+
+	/** Exact m_role.RoleName lists (comma separated, case-insensitive); used when no IDs are set. */
+	@Value("${inventory.indent.requester-roles:Block / TU Store User,District Store Manager,State Store Manager}")
+	private String requesterRoleNames;
+
+	@Value("${inventory.indent.approver-roles:District Store Manager,State Store Manager,National Store Manager}")
+	private String approverRoleNames;
+
+	@Value("${inventory.indent.price-roles:National Store Manager,National Admin,Super Admin,Inventory Super Admin}")
+	private String priceRoleNames;
+
+	@Value("${inventory.indent.global-roles:Super Admin,Inventory Super Admin,National Admin}")
+	private String globalRoleNames;
+
+	/** m_servicemaster.ServiceName of the Inventory service line (case-insensitive); empty = no filter. */
+	@Value("${inventory.indent.service-line:Inventory}")
+	private String serviceLine;
+
+	private RoleSet requesterRoles;
+	private RoleSet approverRoles;
+	private RoleSet priceRoles;
+	private RoleSet globalRoles;
+
+	private final IndentLookupDao lookup;
+
+	public IndentAccess(IndentLookupDao lookup) {
+		this.lookup = lookup;
+	}
+
+	@PostConstruct
+	void init() {
+		requesterRoles = new RoleSet(requesterRoleIds, requesterRoleNames);
+		approverRoles = new RoleSet(approverRoleIds, approverRoleNames);
+		priceRoles = new RoleSet(priceRoleIds, priceRoleNames);
+		globalRoles = new RoleSet(globalRoleIds, globalRoleNames);
+		if (!requesterRoles.byId() || !approverRoles.byId()) {
+			LOG.warn("Indent roles are matched by role NAME. Set inventory.indent.requester-role-ids and "
+					+ "inventory.indent.approver-role-ids (m_role.RoleID) before go-live.");
+		}
+	}
+
+	/** A role list given either as m_role IDs or as exact names. */
+	public static final class RoleSet {
+		private final Set<Integer> ids;
+		private final Set<String> names;
+
+		public RoleSet(String idsCsv, String namesCsv) {
+			ids = Arrays.stream((idsCsv == null ? "" : idsCsv).split(",")).map(String::trim)
+					.filter(x -> !x.isEmpty()).map(Integer::valueOf).collect(Collectors.toSet());
+			names = Arrays.stream((namesCsv == null ? "" : namesCsv).split(",")).map(x -> norm(x))
+					.filter(x -> !x.isEmpty()).collect(Collectors.toSet());
+		}
+
+		public boolean byId() {
+			return !ids.isEmpty();
+		}
+
+		public boolean contains(Integer roleId, String roleName) {
+			if (byId()) {
+				return roleId != null && ids.contains(roleId);
+			}
+			return roleName != null && names.contains(norm(roleName));
+		}
+
+		private static String norm(String s) {
+			return s == null ? "" : s.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+		}
+	}
+
+	/** Caller acting for one store. */
+	public static class StoreContext {
+		public Integer userId;
+		public Integer usrMappingId;
+		public Integer facilityId;
+		public String facilityName;
+		public String facilityCode;
+		public Integer parentFacilityId;
+		public Integer providerServiceMapId;
+		public Integer storeManagerId;
+		public String storeManagerName;
+		/** Primary role (the one that grants the most), for display. */
+		public Integer roleId;
+		public String roleName;
+		public Set<String> roles = new LinkedHashSet<>();
+		public boolean requester;
+		public boolean approver;
+		public boolean canViewPrice;
+		public boolean globalViewer;
+
+		public boolean canRaiseIndent() {
+			return requester && parentFacilityId != null;
+		}
+	}
+
+	/**
+	 * Resolve the caller's store. With several stores mapped, usrMappingId picks
+	 * one; with usrMappingId only that mapping's role counts.
+	 */
+	public StoreContext resolveStore(Integer userId, Integer usrMappingId) {
+		if (userId == null) {
+			throw new IndentException(IndentException.UNAUTHORIZED, "Unable to identify the logged-in user");
+		}
+		List<Object[]> rows = lookup.findUserStoreMappings(userId, usrMappingId, serviceLine);
+		if (rows.isEmpty()) {
+			throw IndentException.forbidden(usrMappingId == null
+					? "No Inventory store is mapped to the logged-in user"
+					: "usrMappingId " + usrMappingId + " is not an Inventory store mapping of the logged-in user");
+		}
+		if (rows.size() > 1) {
+			throw IndentException.badRequest("usrMappingId is required when the user has more than one "
+					+ "Inventory mapping, so that the role and store of that mapping are used");
+		}
+		StoreContext ctx = buildContext(userId, rows.get(0), lookup.findUserFullName(userId));
+		if (ctx == null) {
+			throw IndentException.badRequest("Store " + IndentLookupDao.toInt(rows.get(0)[1])
+					+ " mapped to the user is not active");
+		}
+		return ctx;
+	}
+
+	/**
+	 * Every Inventory store mapping of the user (for the UI store switcher). Each
+	 * entry carries that mapping's role and flags; mappings to inactive stores are skipped.
+	 */
+	public List<StoreContext> resolveAllStores(Integer userId) {
+		if (userId == null) {
+			throw new IndentException(IndentException.UNAUTHORIZED, "Unable to identify the logged-in user");
+		}
+		String name = lookup.findUserFullName(userId);
+		List<StoreContext> out = new ArrayList<>();
+		for (Object[] row : lookup.findUserStoreMappings(userId, null, serviceLine)) {
+			StoreContext ctx = buildContext(userId, row, name);
+			if (ctx != null) {
+				out.add(ctx);
+			}
+		}
+		return out;
+	}
+
+	/** One mapping row -> context with role flags; null when the store is not active. */
+	private StoreContext buildContext(Integer userId, Object[] row, String userFullName) {
+		StoreContext ctx = new StoreContext();
+		ctx.userId = userId;
+		ctx.usrMappingId = IndentLookupDao.toInt(row[0]);
+		ctx.facilityId = IndentLookupDao.toInt(row[1]);
+		ctx.providerServiceMapId = IndentLookupDao.toInt(row[2]);
+		ctx.roleId = IndentLookupDao.toInt(row[3]);
+		ctx.roleName = row[4] == null ? null : ((String) row[4]).trim();
+		if (ctx.roleName != null) {
+			ctx.roles.add(ctx.roleName);
+		}
+		Object[] f = lookup.findFacility(ctx.facilityId);
+		if (f == null) {
+			return null;
+		}
+		ctx.facilityName = (String) f[1];
+		ctx.facilityCode = (String) f[2];
+		ctx.parentFacilityId = IndentLookupDao.toInt(f[3]);
+		if (ctx.providerServiceMapId == null) {
+			ctx.providerServiceMapId = IndentLookupDao.toInt(f[4]);
+		}
+		ctx.storeManagerId = userId;
+		ctx.storeManagerName = userFullName;
+		ctx.requester = requesterRoles.contains(ctx.roleId, ctx.roleName);
+		ctx.approver = approverRoles.contains(ctx.roleId, ctx.roleName);
+		ctx.canViewPrice = priceRoles.contains(ctx.roleId, ctx.roleName);
+		ctx.globalViewer = globalRoles.contains(ctx.roleId, ctx.roleName);
+		return ctx;
+	}
+
+	/**
+	 * Like {@link #resolveStore} but also accepts users with a global role and no
+	 * store mapping (e.g. Super Admin): they get a context with facilityId = null.
+	 */
+	public StoreContext resolveViewer(Integer userId, Integer usrMappingId) {
+		try {
+			return resolveStore(userId, usrMappingId);
+		} catch (IndentException e) {
+			if (e.getStatusCode() != IndentException.FORBIDDEN || usrMappingId != null) {
+				throw e;
+			}
+			Object[] global = null;
+			for (Object[] r : lookup.findUserRoles(userId)) {
+				if (globalRoles.contains(IndentLookupDao.toInt(r[0]), (String) r[1])) {
+					global = r;
+					break;
+				}
+			}
+			if (global == null) {
+				throw e;
+			}
+			StoreContext ctx = new StoreContext();
+			ctx.userId = userId;
+			ctx.roleId = IndentLookupDao.toInt(global[0]);
+			ctx.roleName = (String) global[1];
+			ctx.roles.add(ctx.roleName);
+			ctx.globalViewer = true;
+			ctx.canViewPrice = priceRoles.contains(ctx.roleId, ctx.roleName);
+			ctx.storeManagerName = lookup.findUserFullName(userId);
+			return ctx;
+		}
+	}
+
+	/** 403 unless the caller may raise / submit / delete / cancel indents for their store. */
+	public void requireRequester(StoreContext ctx, String what) {
+		if (!ctx.requester) {
+			throw IndentException.forbidden("Your role (" + roleText(ctx) + ") cannot " + what
+					+ ". Only a Block / TU Store User or a District / State Store Manager can.");
+		}
+		if (ctx.parentFacilityId == null) {
+			throw IndentException.forbidden(ctx.facilityName + " has no store above it, so it cannot " + what + ".");
+		}
+	}
+
+	/** 403 unless the caller is a Store Manager who may approve / transfer for their store. */
+	public void requireApprover(StoreContext ctx, String what) {
+		if (!ctx.approver) {
+			throw IndentException.forbidden("Your role (" + roleText(ctx) + ") cannot " + what
+					+ ". Only a District, State or National Store Manager can.");
+		}
+	}
+
+	/**
+	 * Store IDs the caller may see in the register, or null for "all stores"
+	 * (global role, or caller sits at the top-level store).
+	 */
+	public List<Integer> registerScope(StoreContext ctx) {
+		if (ctx.globalViewer || ctx.facilityId == null || ctx.parentFacilityId == null) {
+			return null;
+		}
+		List<Integer> ids = lookup.findSelfAndDescendantFacilityIds(ctx.facilityId);
+		return ids.isEmpty() ? new ArrayList<>(List.of(ctx.facilityId)) : ids;
+	}
+
+	/** Same approver rule as the indent APIs (used by the movement API for transfer and cancel). */
+	public boolean isApprover(Integer roleId, String roleName) {
+		return approverRoles.contains(roleId, roleName);
+	}
+
+	private static String roleText(StoreContext ctx) {
+		return ctx.roles.isEmpty() ? "none" : String.join(", ", ctx.roles);
+	}
+}

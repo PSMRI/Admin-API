@@ -22,6 +22,7 @@
 package com.iemr.admin.repository.itemfacilitymapping;
 
 import java.util.ArrayList;
+import java.util.List;
 
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -39,7 +40,8 @@ public interface M_itemfacilitymappingRepo extends CrudRepository<M_itemfacility
 	 @Query("SELECT distinct mi.itemID,"
              + " imfm.itemName as itemName, "
              + " imfm.discontinued as discontinued,"
-             + " imfm.itemCategoryID as itemCategoryID "
+             + " imfm.itemCategoryID as itemCategoryID, "
+             + " mi.thresholdLevel as thresholdLevel "
              + " FROM M_itemfacilitymapping mi "
              + " JOIN mi.itemMasterforFacilityMapping imfm  "
              + " WHERE mi.providerServiceMapID =:providerServiceMapID AND mi.facilityID=:facilityID AND mi.deleted=false AND imfm.deleted=false ORDER BY imfm.itemName ")
@@ -58,6 +60,16 @@ public interface M_itemfacilitymappingRepo extends CrudRepository<M_itemfacility
 	Integer updateDeleteMap(@Param("mapID") Integer mapID,@Param("deleted") Boolean deleted);
 	
 	M_itemfacilitymapping findByItemFacilityMapID(Integer itemFacilityMapID);
+
+	/** [ItemFacilityMapID, ThresholdLevel] for the given mappings. */
+	@Query("SELECT mi.itemFacilityMapID, mi.thresholdLevel FROM M_itemfacilitymapping mi WHERE mi.itemFacilityMapID IN :ids")
+	ArrayList<Object[]> getThresholds(@Param("ids") List<Integer> ids);
+
+	@Transactional
+	@Modifying
+	@Query("UPDATE M_itemfacilitymapping c SET c.thresholdLevel = :threshold, c.modifiedBy = :modifiedBy WHERE c.itemFacilityMapID = :mapID")
+	Integer updateThreshold(@Param("mapID") Integer mapID, @Param("threshold") Integer threshold,
+			@Param("modifiedBy") String modifiedBy);
 	
 	
 }

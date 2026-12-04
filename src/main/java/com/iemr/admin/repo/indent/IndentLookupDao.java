@@ -1,0 +1,515 @@
+/*
+* AMRIT – Accessible Medical Records via Integrated Technology
+* Integrated EHR (Electronic Health Records) Solution
+*
+* Copyright (C) "Piramal Swasthya Management and Research Institute"
+*
+* This file is part of AMRIT.
+*
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+*
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+* GNU General Public License for more details.
+*
+* You should have received a copy of the GNU General Public License
+* along with this program.  If not, see https://www.gnu.org/licenses/.
+*/
+package com.iemr.admin.repo.indent;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.stereotype.Repository;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import jakarta.persistence.Query;
+
+/**
+ * Native look-ups the Indent module needs from tables owned by other modules
+ * (user mapping, store, item, stock, threshold, asset, inventory movement).
+ * Kept in one place so table / column names can be adjusted easily.
+ */
+@Repository
+public class IndentLookupDao {
+
+	@PersistenceContext
+	private EntityManager em;
+
+	/* ------------------------------------------------------------------ */
+	/* User -> store */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Inventory store mappings of a user. Rows: [USRMappingID, FacilityID,
+	 * ProviderServiceMapID, RoleID, RoleName]. serviceLine (m_servicemaster.ServiceName,
+	 * case-insensitive, same rule as AssetUserMappingRepo.findActiveInventoryMappings)
+	 * limits rows to the Inventory service line; empty = no filter.
+	 */
+	@SuppressWarnings("unchecked")
+	public List<Object[]> findUserStoreMappings(Integer userId, Integer usrMappingId, String serviceLine) {
+		boolean bySvc = serviceLine != null && !serviceLine.isBlank();
+		StringBuilder sql = new StringBuilder("SELECT usr.USRMappingID, usr.FacilityID, usr.ProviderServiceMapID, "
+				+ "usr.RoleID, r.RoleName FROM m_UserServiceRoleMapping usr LEFT JOIN m_role r ON r.RoleID = usr.RoleID ");
+		if (bySvc) {
+			sql.append("JOIN m_providerservicemapping psm ON psm.ProviderServiceMapID = usr.ProviderServiceMapID "
+					+ "JOIN m_servicemaster sm ON sm.ServiceID = psm.ServiceID ");
+		}
+		sql.append("WHERE usr.UserID = :userId AND usr.Deleted = 0 AND usr.FacilityID IS NOT NULL "
+				+ "AND (r.Deleted IS NULL OR r.Deleted = 0)");
+		if (bySvc) {
+			sql.append(" AND LOWER(sm.ServiceName) = LOWER(:svc) AND (psm.Deleted IS NULL OR psm.Deleted = 0)");
+		}
+		if (usrMappingId != null) {
+			sql.append(" AND usr.USRMappingID = :usrMappingId");
+		}
+		Query q = em.createNativeQuery(sql.toString());
+		q.setParameter("userId", userId);
+		if (bySvc) {
+			q.setParameter("svc", serviceLine.trim());
+		}
+		if (usrMappingId != null) {
+			q.setParameter("usrMappingId", usrMappingId);
+		}
+		return q.getResultList();
+	}
+
+	/** All active roles of a user, with or without a store. Rows: [RoleID, RoleName]. */
+	@SuppressWarnings("unchecked")
+	public List<Object[]> findUserRoles(Integer userId) {
+		return em.createNativeQuery("SELECT DISTINCT r.RoleID, r.RoleName FROM m_UserServiceRoleMapping usr "
+				+ "JOIN m_role r ON r.RoleID = usr.RoleID WHERE usr.UserID = :u AND usr.Deleted = 0 "
+				+ "AND (r.Deleted IS NULL OR r.Deleted = 0)").setParameter("u", userId).getResultList();
+	}
+
+	/** The store and every store below it (ParentFacilityID tree). */
+	@SuppressWarnings("unchecked")
+	public List<Integer> findSelfAndDescendantFacilityIds(Integer facilityId) {
+		List<Object> rows = em.createNativeQuery("WITH RECURSIVE t (FacilityID, Depth) AS ("
+				+ " SELECT f.FacilityID, 0 FROM m_facility f WHERE f.FacilityID = :id"
+				+ " UNION ALL"
+				+ " SELECT c.FacilityID, t.Depth + 1 FROM m_facility c JOIN t ON c.ParentFacilityID = t.FacilityID"
+				+ " WHERE (c.Deleted IS NULL OR c.Deleted = 0) AND t.Depth < 10"
+				+ ") SELECT DISTINCT FacilityID FROM t").setParameter("id", facilityId).getResultList();
+		List<Integer> out = new ArrayList<>();
+		for (Object o : rows) {
+			out.add(toInt(o));
+		}
+		return out;
+	}
+
+	/** Rows: [FacilityID, FacilityName, ParentFacilityID]; scope null = all active stores. */
+	@SuppressWarnings("unchecked")
+	public List<Object[]> findStores(Collection<Integer> scope) {
+		String sql = "SELECT f.FacilityID, f.FacilityName, f.ParentFacilityID FROM m_facility f "
+				+ "WHERE (f.Deleted IS NULL OR f.Deleted = 0)" + (scope == null ? "" : " AND f.FacilityID IN (:ids)")
+				+ " ORDER BY f.FacilityName";
+		Query q = em.createNativeQuery(sql);
+		if (scope != null) {
+			q.setParameter("ids", scope);
+		}
+		return q.getResultList();
+	}
+
+	/** userId -> full name (First Middle Last, else UserName). */
+	@SuppressWarnings("unchecked")
+	public Map<Integer, String> findUserFullNames(Collection<Integer> userIds) {
+		Map<Integer, String> out = new HashMap<>();
+		if (userIds == null || userIds.isEmpty()) {
+			return out;
+		}
+		List<Object[]> rows = em.createNativeQuery("SELECT u.UserID, TRIM(CONCAT_WS(' ', u.FirstName, u.MiddleName, "
+				+ "u.LastName)), u.UserName FROM m_user u WHERE u.UserID IN (:ids)").setParameter("ids", userIds)
+				.getResultList();
+		for (Object[] r : rows) {
+			String full = (String) r[1];
+			out.put(toInt(r[0]), full == null || full.isBlank() ? (String) r[2] : full.replaceAll("\\s+", " "));
+		}
+		return out;
+	}
+
+	/**
+	 * Item categories of a service line (ProviderServiceMapID), optionally only
+	 * those having active items of a class. Rows: [ItemCategoryID,
+	 * ItemCategoryName, ItemCategoryCode, MedicalItemCount, NonMedicalItemCount].
+	 */
+	@SuppressWarnings("unchecked")
+	public List<Object[]> findItemCategories(Integer providerServiceMapId, Boolean isMedical) {
+		StringBuilder sql = new StringBuilder("SELECT c.ItemCategoryID, c.ItemCategoryName, c.ItemCategoryCode, "
+				+ "(SELECT COUNT(*) FROM m_item i WHERE i.ItemCategoryID = c.ItemCategoryID "
+				+ "  AND (i.Deleted IS NULL OR i.Deleted = 0) AND i.IsMedical = 1), "
+				+ "(SELECT COUNT(*) FROM m_item i WHERE i.ItemCategoryID = c.ItemCategoryID "
+				+ "  AND (i.Deleted IS NULL OR i.Deleted = 0) AND (i.IsMedical IS NULL OR i.IsMedical = 0)) "
+				+ "FROM m_itemcategory c WHERE (c.Deleted IS NULL OR c.Deleted = 0)");
+		if (providerServiceMapId != null) {
+			sql.append(" AND c.ProviderServiceMapID = :psm");
+		}
+		if (isMedical != null) {
+			sql.append(isMedical
+					? " AND EXISTS (SELECT 1 FROM m_item i WHERE i.ItemCategoryID = c.ItemCategoryID "
+							+ "AND (i.Deleted IS NULL OR i.Deleted = 0) AND i.IsMedical = 1)"
+					: " AND EXISTS (SELECT 1 FROM m_item i WHERE i.ItemCategoryID = c.ItemCategoryID "
+							+ "AND (i.Deleted IS NULL OR i.Deleted = 0) AND (i.IsMedical IS NULL OR i.IsMedical = 0))");
+		}
+		sql.append(" ORDER BY c.ItemCategoryName");
+		Query q = em.createNativeQuery(sql.toString());
+		if (providerServiceMapId != null) {
+			q.setParameter("psm", providerServiceMapId);
+		}
+		return q.getResultList();
+	}
+
+	/**
+	 * Location of stores. facilityId -> [StateName, DistrictName, BlockName]
+	 * from m_facility.StateID / DistrictID / BlockID.
+	 */
+	@SuppressWarnings("unchecked")
+	public Map<Integer, String[]> findFacilityLocations(Collection<Integer> facilityIds) {
+		Map<Integer, String[]> out = new HashMap<>();
+		if (facilityIds == null || facilityIds.isEmpty()) {
+			return out;
+		}
+		List<Object[]> rows = em.createNativeQuery("SELECT f.FacilityID, s.StateName, d.DistrictName, b.BlockName "
+				+ "FROM m_facility f LEFT JOIN m_state s ON s.StateID = f.StateID "
+				+ "LEFT JOIN m_district d ON d.DistrictID = f.DistrictID "
+				+ "LEFT JOIN m_districtblock b ON b.BlockID = f.BlockID WHERE f.FacilityID IN (:ids)")
+				.setParameter("ids", facilityIds).getResultList();
+		for (Object[] r : rows) {
+			out.put(toInt(r[0]), new String[] { (String) r[1], (String) r[2], (String) r[3] });
+		}
+		return out;
+	}
+
+	/** Stores located in a state / district / block (any combination). */
+	@SuppressWarnings("unchecked")
+	public List<Integer> findFacilityIdsByLocation(Integer stateId, Integer districtId, Integer blockId) {
+		StringBuilder sql = new StringBuilder("SELECT f.FacilityID FROM m_facility f WHERE 1 = 1");
+		if (stateId != null) {
+			sql.append(" AND f.StateID = :s");
+		}
+		if (districtId != null) {
+			sql.append(" AND f.DistrictID = :d");
+		}
+		if (blockId != null) {
+			sql.append(" AND f.BlockID = :b");
+		}
+		Query q = em.createNativeQuery(sql.toString());
+		if (stateId != null) {
+			q.setParameter("s", stateId);
+		}
+		if (districtId != null) {
+			q.setParameter("d", districtId);
+		}
+		if (blockId != null) {
+			q.setParameter("b", blockId);
+		}
+		List<Object> rows = q.getResultList();
+		List<Integer> out = new ArrayList<>();
+		rows.forEach(o -> out.add(toInt(o)));
+		return out;
+	}
+
+	@SuppressWarnings("unchecked")
+	public List<String> findAssetTypes() {
+		List<Object> rows = em.createNativeQuery("SELECT DISTINCT c.AssetType FROM m_asset_category c "
+				+ "WHERE c.Deleted = 0 AND c.Status = 'Active' ORDER BY c.AssetType").getResultList();
+		List<String> out = new ArrayList<>();
+		rows.forEach(o -> out.add((String) o));
+		return out;
+	}
+
+	/** assetId (t_asset_unit) -> AssetCategoryID. */
+	@SuppressWarnings("unchecked")
+	public Map<Integer, Integer> findAssetUnitCategories(Collection<Integer> assetIds) {
+		Map<Integer, Integer> out = new HashMap<>();
+		if (assetIds == null || assetIds.isEmpty()) {
+			return out;
+		}
+		List<Object[]> rows = em.createNativeQuery("SELECT u.AssetID, u.AssetCategoryID FROM t_asset_unit u "
+				+ "WHERE u.AssetID IN (:ids)").setParameter("ids", assetIds).getResultList();
+		for (Object[] r : rows) {
+			out.put(toInt(r[0]), toInt(r[1]));
+		}
+		return out;
+	}
+
+	/** Row: [FacilityID, FacilityName, FacilityCode, ParentFacilityID, ProviderServiceMapID] or null. */
+	@SuppressWarnings("unchecked")
+	public Object[] findFacility(Integer facilityId) {
+		List<Object[]> rows = em.createNativeQuery("SELECT f.FacilityID, f.FacilityName, f.FacilityCode, "
+				+ "f.ParentFacilityID, f.ProviderServiceMapID FROM m_facility f "
+				+ "WHERE f.FacilityID = :id AND (f.Deleted IS NULL OR f.Deleted = 0)")
+				.setParameter("id", facilityId).getResultList();
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@SuppressWarnings("unchecked")
+	public Map<Integer, String> findFacilityNames(Collection<Integer> facilityIds) {
+		Map<Integer, String> out = new HashMap<>();
+		if (facilityIds == null || facilityIds.isEmpty()) {
+			return out;
+		}
+		List<Object[]> rows = em
+				.createNativeQuery("SELECT f.FacilityID, f.FacilityName FROM m_facility f WHERE f.FacilityID IN (:ids)")
+				.setParameter("ids", facilityIds).getResultList();
+		for (Object[] r : rows) {
+			out.put(toInt(r[0]), (String) r[1]);
+		}
+		return out;
+	}
+
+	/** Full name of a user (First Middle Last), falling back to UserName; null if not found. */
+	@SuppressWarnings("unchecked")
+	public String findUserFullName(Integer userId) {
+		if (userId == null) {
+			return null;
+		}
+		List<Object[]> rows = em.createNativeQuery("SELECT TRIM(CONCAT_WS(' ', u.FirstName, u.MiddleName, u.LastName)), "
+				+ "u.UserName FROM m_user u WHERE u.UserID = :id").setParameter("id", userId).getResultList();
+		if (rows.isEmpty()) {
+			return null;
+		}
+		String full = (String) rows.get(0)[0];
+		return full == null || full.isBlank() ? (String) rows.get(0)[1] : full.replaceAll("\\s+", " ");
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Stock and threshold */
+	/* ------------------------------------------------------------------ */
+
+	/** Usable (non-expired, not deleted) quantity in hand for one item in one store. */
+	public int getItemStock(Integer facilityId, Integer itemId) {
+		Object v = em.createNativeQuery("SELECT COALESCE(SUM(s.QuantityInHand), 0) FROM t_itemstockentry s "
+				+ "WHERE s.FacilityID = :f AND s.ItemID = :i AND (s.Deleted IS NULL OR s.Deleted = 0) "
+				+ "AND (s.ExpiryDate IS NULL OR s.ExpiryDate >= CURDATE())").setParameter("f", facilityId)
+				.setParameter("i", itemId).getSingleResult();
+		return toIntOrZero(v);
+	}
+
+	/** Threshold (min) level from Item-to-Store mapping, or null when not configured. */
+	public Integer getItemThreshold(Integer facilityId, Integer itemId) {
+		Object v = em.createNativeQuery("SELECT MAX(m.ThresholdLevel) FROM m_itemfacilitymapping m "
+				+ "WHERE m.FacilityID = :f AND m.ItemID = :i AND (m.Deleted IS NULL OR m.Deleted = 0)")
+				.setParameter("f", facilityId).setParameter("i", itemId).getSingleResult();
+		return v == null ? null : toInt(v);
+	}
+
+	/** Active asset units held by a store for a category (and model, when given). */
+	public int getAssetStock(Integer facilityId, Integer assetCategoryId, String model) {
+		StringBuilder sql = new StringBuilder("SELECT COUNT(u.AssetID) FROM t_asset_unit u "
+				+ "JOIN t_asset_entry e ON e.AssetEntryID = u.AssetEntryID "
+				+ "WHERE e.FacilityID = :f AND u.AssetCategoryID = :c AND u.Status = 'Active'");
+		if (model != null && !model.isBlank()) {
+			sql.append(" AND e.Model = :m");
+		}
+		Query q = em.createNativeQuery(sql.toString()).setParameter("f", facilityId).setParameter("c",
+				assetCategoryId);
+		if (model != null && !model.isBlank()) {
+			q.setParameter("m", model.trim());
+		}
+		return toIntOrZero(q.getSingleResult());
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Masters */
+	/* ------------------------------------------------------------------ */
+
+	/** itemId -> [ItemID, ItemName, ItemCode, IsMedical, Deleted, ItemCategoryName]. */
+	@SuppressWarnings("unchecked")
+	public Map<Integer, Object[]> findItems(Collection<Integer> itemIds) {
+		Map<Integer, Object[]> out = new HashMap<>();
+		if (itemIds == null || itemIds.isEmpty()) {
+			return out;
+		}
+		List<Object[]> rows = em.createNativeQuery(
+				"SELECT i.ItemID, i.ItemName, i.ItemCode, i.IsMedical, i.Deleted, c.ItemCategoryName FROM m_item i "
+				+ "LEFT JOIN m_itemcategory c ON c.ItemCategoryID = i.ItemCategoryID WHERE i.ItemID IN (:ids)")
+				.setParameter("ids", itemIds).getResultList();
+		for (Object[] r : rows) {
+			out.put(toInt(r[0]), r);
+		}
+		return out;
+	}
+
+	/** assetCategoryId -> [AssetCategoryID, AssetType, AssetName, Status, Deleted, AssetCode]. */
+	@SuppressWarnings("unchecked")
+	public Map<Integer, Object[]> findAssetCategories(Collection<Integer> ids) {
+		Map<Integer, Object[]> out = new HashMap<>();
+		if (ids == null || ids.isEmpty()) {
+			return out;
+		}
+		List<Object[]> rows = em.createNativeQuery("SELECT c.AssetCategoryID, c.AssetType, c.AssetName, c.Status, "
+				+ "c.Deleted, c.AssetCode FROM m_asset_category c WHERE c.AssetCategoryID IN (:ids)").setParameter("ids", ids)
+				.getResultList();
+		for (Object[] r : rows) {
+			out.put(toInt(r[0]), r);
+		}
+		return out;
+	}
+
+	/**
+	 * Item dropdown for the requesting store. Rows: [ItemID, ItemName, ItemCode,
+	 * IsMedical, ItemCategoryID, ItemCategoryName, CurrentStock, ThresholdLevel].
+	 */
+	@SuppressWarnings("unchecked")
+	public List<Object[]> searchItemsForStore(Integer facilityId, Integer providerServiceMapId, Boolean isMedical,
+			Integer itemCategoryId, String search) {
+		StringBuilder sql = new StringBuilder("SELECT i.ItemID, i.ItemName, i.ItemCode, i.IsMedical, "
+				+ "i.ItemCategoryID, c.ItemCategoryName, "
+				+ "(SELECT COALESCE(SUM(s.QuantityInHand), 0) FROM t_itemstockentry s WHERE s.FacilityID = :f "
+				+ "  AND s.ItemID = i.ItemID AND (s.Deleted IS NULL OR s.Deleted = 0) "
+				+ "  AND (s.ExpiryDate IS NULL OR s.ExpiryDate >= CURDATE())) AS CurrentStock, "
+				+ "(SELECT MAX(m.ThresholdLevel) FROM m_itemfacilitymapping m WHERE m.FacilityID = :f "
+				+ "  AND m.ItemID = i.ItemID AND (m.Deleted IS NULL OR m.Deleted = 0)) AS ThresholdLevel "
+				+ "FROM m_item i LEFT JOIN m_itemcategory c ON c.ItemCategoryID = i.ItemCategoryID "
+				+ "WHERE (i.Deleted IS NULL OR i.Deleted = 0) AND (i.Discontinued IS NULL OR i.Discontinued = 0)");
+		if (providerServiceMapId != null) {
+			sql.append(" AND i.ProviderServiceMapID = :psm");
+		}
+		if (isMedical != null) {
+			sql.append(" AND i.IsMedical = :med");
+		}
+		if (itemCategoryId != null) {
+			sql.append(" AND i.ItemCategoryID = :cat");
+		}
+		if (search != null && !search.isBlank()) {
+			sql.append(" AND (i.ItemName LIKE :q OR i.ItemCode LIKE :q)");
+		}
+		sql.append(" ORDER BY i.ItemName LIMIT 500");
+
+		Query q = em.createNativeQuery(sql.toString()).setParameter("f", facilityId);
+		if (providerServiceMapId != null) {
+			q.setParameter("psm", providerServiceMapId);
+		}
+		if (isMedical != null) {
+			q.setParameter("med", isMedical);
+		}
+		if (itemCategoryId != null) {
+			q.setParameter("cat", itemCategoryId);
+		}
+		if (search != null && !search.isBlank()) {
+			q.setParameter("q", "%" + search.trim() + "%");
+		}
+		return q.getResultList();
+	}
+
+	/**
+	 * Asset dropdown. Rows: [AssetCategoryID, AssetType, AssetCode, AssetName,
+	 * CurrentStock (active units in this store)].
+	 */
+	@SuppressWarnings("unchecked")
+	public List<Object[]> searchAssetsForStore(Integer facilityId, String assetType, String search) {
+		StringBuilder sql = new StringBuilder("SELECT c.AssetCategoryID, c.AssetType, c.AssetCode, c.AssetName, "
+				+ "(SELECT COUNT(u.AssetID) FROM t_asset_unit u JOIN t_asset_entry e ON e.AssetEntryID = u.AssetEntryID "
+				+ "  WHERE e.FacilityID = :f AND u.AssetCategoryID = c.AssetCategoryID AND u.Status = 'Active') AS CurrentStock "
+				+ "FROM m_asset_category c WHERE c.Deleted = 0 AND c.Status = 'Active'");
+		if (assetType != null && !assetType.isBlank()) {
+			sql.append(" AND c.AssetType = :t");
+		}
+		if (search != null && !search.isBlank()) {
+			sql.append(" AND (c.AssetName LIKE :q OR c.AssetCode LIKE :q)");
+		}
+		sql.append(" ORDER BY c.AssetType, c.AssetName");
+		Query q = em.createNativeQuery(sql.toString()).setParameter("f", facilityId);
+		if (assetType != null && !assetType.isBlank()) {
+			q.setParameter("t", assetType.trim());
+		}
+		if (search != null && !search.isBlank()) {
+			q.setParameter("q", "%" + search.trim() + "%");
+		}
+		return q.getResultList();
+	}
+
+	/** assetCategoryId -> distinct models recorded in Asset Entry. */
+	@SuppressWarnings("unchecked")
+	public Map<Integer, List<String>> findAssetModels(Collection<Integer> assetCategoryIds) {
+		Map<Integer, List<String>> out = new LinkedHashMap<>();
+		if (assetCategoryIds == null || assetCategoryIds.isEmpty()) {
+			return out;
+		}
+		List<Object[]> rows = em.createNativeQuery("SELECT DISTINCT e.AssetCategoryID, e.Model FROM t_asset_entry e "
+				+ "WHERE e.AssetCategoryID IN (:ids) AND e.Model IS NOT NULL ORDER BY e.Model")
+				.setParameter("ids", assetCategoryIds).getResultList();
+		for (Object[] r : rows) {
+			out.computeIfAbsent(toInt(r[0]), k -> new ArrayList<>()).add((String) r[1]);
+		}
+		return out;
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Fulfilment from transfers */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Transferred quantity against an indent, read with a locking read (LOCK IN SHARE
+	 * MODE) so it always sees the latest committed transfers, whatever the
+	 * transaction's snapshot. Rows: [IndentItemID, ItemID, AssetCategoryID, Qty].
+	 * Lines saved with IndentItemID are attributed to that indent line; older lines
+	 * (IndentItemID null) are attributed by item / asset category.
+	 */
+	@SuppressWarnings("unchecked")
+	public List<Object[]> sumTransferred(Integer indentId) {
+		return em.createNativeQuery("SELECT l.IndentItemID, l.ItemID, u.AssetCategoryID, "
+				+ "SUM(CASE WHEN l.AssetID IS NOT NULL THEN COALESCE(l.TransferredQuantity, 1) "
+				+ "ELSE COALESCE(l.TransferredQuantity, 0) END) "
+				+ "FROM t_inventory_movement m JOIN t_inventory_movement_line l ON l.MovementID = m.MovementID "
+				+ "LEFT JOIN t_asset_unit u ON u.AssetID = l.AssetID "
+				+ "WHERE m.AgainstIndentID = :id AND m.MovementType = 'TRANSFER' AND m.Deleted = 0 AND l.Deleted = 0 "
+				+ "AND m.Status NOT IN ('Draft', 'Cancelled') "
+				+ "GROUP BY l.IndentItemID, l.ItemID, u.AssetCategoryID LOCK IN SHARE MODE")
+				.setParameter("id", indentId).getResultList();
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Indent number sequence (atomic, per calendar year) */
+	/* ------------------------------------------------------------------ */
+
+	/** Must be called inside a transaction. */
+	public long nextIndentSequence(int year) {
+		em.createNativeQuery("INSERT INTO t_indent_sequence (SeqYear, LastValue) VALUES (:y, 0) "
+				+ "ON DUPLICATE KEY UPDATE SeqYear = SeqYear").setParameter("y", year).executeUpdate();
+		em.createNativeQuery("UPDATE t_indent_sequence SET LastValue = LAST_INSERT_ID(LastValue + 1) WHERE SeqYear = :y")
+				.setParameter("y", year).executeUpdate();
+		Object v = em.createNativeQuery("SELECT LAST_INSERT_ID()").getSingleResult();
+		return ((Number) v).longValue();
+	}
+
+	/* ------------------------------------------------------------------ */
+
+	public static Integer toInt(Object o) {
+		if (o == null) {
+			return null;
+		}
+		if (o instanceof Number) {
+			return ((Number) o).intValue();
+		}
+		return Integer.valueOf(o.toString());
+	}
+
+	public static int toIntOrZero(Object o) {
+		Integer v = toInt(o);
+		return v == null ? 0 : v;
+	}
+
+	public static Boolean toBool(Object o) {
+		if (o == null) {
+			return null;
+		}
+		if (o instanceof Boolean) {
+			return (Boolean) o;
+		}
+		if (o instanceof Number) {
+			return ((Number) o).intValue() != 0;
+		}
+		return "1".equals(o.toString()) || "true".equalsIgnoreCase(o.toString());
+	}
+}

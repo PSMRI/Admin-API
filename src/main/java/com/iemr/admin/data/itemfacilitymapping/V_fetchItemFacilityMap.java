@@ -470,6 +470,11 @@ public class V_fetchItemFacilityMap {
 
 
 
+	/** From m_itemfacilitymapping.ThresholdLevel (filled by the service; not a view column). */
+	@Expose
+	@Transient
+	private Integer thresholdLevel;
+
 	@Transient
 	private OutputMapper outputMapper = new OutputMapper();
 

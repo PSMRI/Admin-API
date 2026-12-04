@@ -26,8 +26,15 @@ import java.util.List;
 import com.iemr.admin.data.stockExit.ItemStockExit;
 import com.iemr.admin.data.stockentry.ItemStockEntry;
 import com.iemr.admin.data.stockentry.PhysicalStockEntry;
+import com.iemr.admin.data.stockentry.StockInvoice;
+import com.iemr.admin.model.stockentry.StockInvoiceRequest;
 
 public interface StockEntryService {
+
+	StockInvoice saveStockInvoice(StockInvoiceRequest request, Integer userId, Integer facilityId,
+			Integer providerServiceMapId);
+
+	List<StockInvoice> getStockInvoices(Integer facilityId);
 
 	PhysicalStockEntry savePhysicalStockEntry(PhysicalStockEntry physicalStockEntry);
 
