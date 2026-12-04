@@ -23,6 +23,8 @@ package com.iemr.admin.service.indent;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -179,6 +181,15 @@ public class IndentAccess {
 		}
 		List<Object[]> rows = lookup.findUserStoreMappings(userId, usrMappingId, serviceLine);
 		if (rows.isEmpty()) {
+			// no Inventory store mapping: use the store of the Provider Admin mapping, if any
+			List<StoreContext> admin = resolveAdminStores(userId, usrMappingId);
+			if (admin.size() == 1) {
+				return admin.get(0);
+			}
+			if (admin.size() > 1) {
+				throw IndentException.badRequest("usrMappingId is required when the admin is mapped to more than "
+						+ "one store, so that the store of that mapping is used");
+			}
 			throw IndentException.forbidden(usrMappingId == null
 					? "No Inventory store is mapped to the logged-in user"
 					: "usrMappingId " + usrMappingId + " is not an Inventory store mapping of the logged-in user");
@@ -211,7 +222,89 @@ public class IndentAccess {
 				out.add(ctx);
 			}
 		}
+		// Provider Admin stores the user does not already have through an Inventory mapping
+		for (StoreContext admin : resolveAdminStores(userId, null)) {
+			if (out.stream().noneMatch(c -> c.facilityId.equals(admin.facilityId))) {
+				out.add(admin);
+			}
+		}
 		return out;
+	}
+
+	/**
+	 * Stores of a Provider Admin (no FacilityID on the mapping): one context per store
+	 * found at the admin's mapped locations (IndentLookupDao.findAdminStoreMappings).
+	 * Flags by adminPermissionType: Block Admin raises indents; District / State Admin
+	 * raise and approve / transfer; National Admin (or no type) approves / transfers,
+	 * sees prices and is a global viewer. usrMappingId, when sent, must be one of the
+	 * admin's mapping rows of that store.
+	 */
+	public List<StoreContext> resolveAdminStores(Integer userId, Integer usrMappingId) {
+		Map<Integer, List<Object[]>> byFacility = new LinkedHashMap<>();
+		Map<String, Integer> facilityOfLocation = new LinkedHashMap<>();
+		for (Object[] r : lookup.findAdminStoreMappings(userId)) {
+			String level = adminLevel((String) r[4]);
+			String location = level + ":" + ("block".equals(level) ? r[7]
+					: "district".equals(level) ? r[6] : "state".equals(level) ? r[5] : "");
+			Integer facilityId = IndentLookupDao.toInt(r[1]);
+			// several stores at one location: the lowest FacilityID is used (same rule as the transfer API)
+			Integer chosen = facilityOfLocation.putIfAbsent(location, facilityId);
+			if (chosen != null && !chosen.equals(facilityId)) {
+				continue;
+			}
+			byFacility.computeIfAbsent(facilityId, k -> new ArrayList<>()).add(r);
+		}
+		String name = lookup.findUserFullName(userId);
+		List<StoreContext> out = new ArrayList<>();
+		for (Map.Entry<Integer, List<Object[]>> e : byFacility.entrySet()) {
+			List<Object[]> rows = e.getValue();
+			Object[] first = rows.get(0);
+			if (usrMappingId != null
+					&& rows.stream().noneMatch(r -> usrMappingId.equals(IndentLookupDao.toInt(r[0])))) {
+				continue;
+			}
+			Object[] f = lookup.findFacility(e.getKey());
+			if (f == null) {
+				continue;
+			}
+			String level = adminLevel((String) first[4]);
+			StoreContext ctx = new StoreContext();
+			ctx.userId = userId;
+			ctx.usrMappingId = usrMappingId != null ? usrMappingId : IndentLookupDao.toInt(first[0]);
+			ctx.facilityId = e.getKey();
+			ctx.facilityName = (String) f[1];
+			ctx.facilityCode = (String) f[2];
+			ctx.parentFacilityId = IndentLookupDao.toInt(f[3]);
+			// the store's own (Inventory) service mapping, so item lists match the store
+			ctx.providerServiceMapId = f[4] != null ? IndentLookupDao.toInt(f[4]) : IndentLookupDao.toInt(first[2]);
+			ctx.roleId = IndentLookupDao.toInt(first[3]);
+			ctx.roleName = first[4] == null || ((String) first[4]).isBlank() ? "National Admin" : ((String) first[4]).trim();
+			ctx.roles.add(ctx.roleName);
+			ctx.storeManagerId = userId;
+			ctx.storeManagerName = name;
+			boolean national = "national".equals(level);
+			ctx.requester = !national;
+			ctx.approver = !"block".equals(level);
+			ctx.canViewPrice = national || priceRoles.contains(ctx.roleId, ctx.roleName);
+			ctx.globalViewer = national;
+			out.add(ctx);
+		}
+		return out;
+	}
+
+	/** block / district / state / national from adminPermissionType (null or unknown = national). */
+	static String adminLevel(String adminPermissionType) {
+		String p = adminPermissionType == null ? "" : adminPermissionType.toLowerCase(Locale.ROOT);
+		if (p.contains("block")) {
+			return "block";
+		}
+		if (p.contains("district")) {
+			return "district";
+		}
+		if (p.contains("state")) {
+			return "state";
+		}
+		return "national";
 	}
 
 	/** One mapping row -> context with role flags; null when the store is not active. */
