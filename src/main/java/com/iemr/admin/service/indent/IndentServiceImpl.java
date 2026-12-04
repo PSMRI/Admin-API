@@ -204,7 +204,7 @@ public class IndentServiceImpl implements IndentService {
 	@Override
 	@Transactional(readOnly = true)
 	public String getItemCategories(Integer userId, Integer usrMappingId, String itemClass) {
-		StoreContext ctx = access.resolveViewer(userId, usrMappingId);
+		StoreContext ctx = lookupStore(userId, usrMappingId);
 		Boolean isMedical = parseItemClass(itemClass);
 		Integer psm = null;
 		if (ctx.facilityId != null) {
@@ -243,9 +243,9 @@ public class IndentServiceImpl implements IndentService {
 	@Transactional(readOnly = true)
 	public String searchItems(Integer userId, Integer usrMappingId, String itemClass, Integer itemCategoryId,
 			String search) {
-		StoreContext store = access.resolveStore(userId, usrMappingId);
+		StoreContext store = lookupStore(userId, usrMappingId);
 		Boolean isMedical = parseItemClass(itemClass);
-		Object[] fac = lookup.findFacility(store.facilityId);
+		Object[] fac = store.facilityId == null ? null : lookup.findFacility(store.facilityId);
 		Integer psm = fac == null ? store.providerServiceMapId : IndentLookupDao.toInt(fac[4]);
 
 		List<JsonObject> list = new ArrayList<>();
@@ -272,7 +272,7 @@ public class IndentServiceImpl implements IndentService {
 	@Override
 	@Transactional(readOnly = true)
 	public String searchAssets(Integer userId, Integer usrMappingId, String assetType, String search) {
-		StoreContext store = access.resolveStore(userId, usrMappingId);
+		StoreContext store = lookupStore(userId, usrMappingId);
 		List<Object[]> rows = lookup.searchAssetsForStore(store.facilityId, assetType, search);
 		Map<Integer, List<String>> models = lookup
 				.findAssetModels(rows.stream().map(r -> IndentLookupDao.toInt(r[0])).collect(Collectors.toList()));
@@ -290,6 +290,25 @@ public class IndentServiceImpl implements IndentService {
 			arr.add(o);
 		}
 		return arr.toString();
+	}
+
+	/**
+	 * Store for the catalogue lookups (item categories, item search, asset search). These
+	 * are master data, so a user with no store mapping still gets the full catalogue: the
+	 * context then has no facility (stock shows 0) and no service filter. A usrMappingId
+	 * that does not belong to the user is still refused.
+	 */
+	private StoreContext lookupStore(Integer userId, Integer usrMappingId) {
+		try {
+			return access.resolveViewer(userId, usrMappingId);
+		} catch (IndentException e) {
+			if (e.getStatusCode() != IndentException.FORBIDDEN || usrMappingId != null) {
+				throw e;
+			}
+			StoreContext ctx = new StoreContext();
+			ctx.userId = userId;
+			return ctx;
+		}
 	}
 
 	/* ================================================================== */
