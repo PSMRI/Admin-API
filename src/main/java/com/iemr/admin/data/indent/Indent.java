@@ -44,7 +44,7 @@ import lombok.Data;
  * lines.
  */
 @Entity
-@Table(name = "t_indent")
+@Table(name = "t_indent_request")
 @Data
 public class Indent {
 

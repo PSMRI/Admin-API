@@ -1,0 +1,711 @@
+/*
+* AMRIT – Accessible Medical Records via Integrated Technology 
+* Integrated EHR (Electronic Health Records) Solution 
+*
+* Copyright (C) "Piramal Swasthya Management and Research Institute" 
+*
+* This file is part of AMRIT.
+*
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+*
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+* GNU General Public License for more details.
+*
+* You should have received a copy of the GNU General Public License
+* along with this program.  If not, see https://www.gnu.org/licenses/.
+*/
+package com.iemr.admin.service.stockmovement;
+
+import static com.iemr.admin.service.stockmovement.StockSupport.array;
+import static com.iemr.admin.service.stockmovement.StockSupport.date;
+import static com.iemr.admin.service.stockmovement.StockSupport.dateStr;
+import static com.iemr.admin.service.stockmovement.StockSupport.decimal;
+import static com.iemr.admin.service.stockmovement.StockSupport.integer;
+import static com.iemr.admin.service.stockmovement.StockSupport.money;
+import static com.iemr.admin.service.stockmovement.StockSupport.normStatus;
+import static com.iemr.admin.service.stockmovement.StockSupport.requireInt;
+import static com.iemr.admin.service.stockmovement.StockSupport.requireStr;
+import static com.iemr.admin.service.stockmovement.StockSupport.str;
+import static com.iemr.admin.service.stockmovement.StockSupport.toInt;
+import static com.iemr.admin.service.stockmovement.StockSupport.toIntOrZero;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.Date;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.google.gson.JsonObject;
+import com.iemr.admin.data.stockentry.StockInvoice;
+import com.iemr.admin.model.indent.IndentTransferCheck;
+import com.iemr.admin.model.stockentry.StockInvoiceRequest;
+import com.iemr.admin.service.indent.IndentException;
+import com.iemr.admin.service.indent.IndentService;
+import com.iemr.admin.service.inventorymovement.InventoryMovementService;
+import com.iemr.admin.service.stockEntry.StockEntryService;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import jakarta.persistence.Query;
+
+/** 3.2 Stock Entry against Invoice (SE1 - SE3) and 3.4 Stock Transfer (TR1 - TR5). */
+@Service
+public class StockTransferService {
+
+	@PersistenceContext
+	private EntityManager em;
+
+	private final StockSupport support;
+	private final StockEntryService stockEntryService;
+	private final IndentService indentService;
+	private final InventoryMovementService movementService;
+
+	public StockTransferService(StockSupport support, StockEntryService stockEntryService, IndentService indentService,
+			InventoryMovementService movementService) {
+		this.support = support;
+		this.stockEntryService = stockEntryService;
+		this.indentService = indentService;
+		this.movementService = movementService;
+	}
+
+	/* ================================================================== */
+	/* 3.2 Stock Entry against Invoice (National) */
+	/* ================================================================== */
+
+	/* SE1 inventory/stockEntry/save */
+	@Transactional
+	public Map<String, Object> saveStockEntry(StockContext ctx, JsonObject body) {
+		requireNationalStoreManager(ctx);
+		String itemClass = StockSupport.normalizeItemClass(requireStr(body, "itemClass"));
+		Date entryDate = requireDate(body, "entryDate");
+		Date invoiceDate = requireDate(body, "invoiceDate");
+		StockSupport.notFuture(entryDate, "entryDate");
+		StockSupport.notFuture(invoiceDate, "invoiceDate");
+		BigDecimal invoiceCost = decimal(body, "invoiceCost");
+		if (invoiceCost == null) {
+			throw StockException.invalid("invoiceCost is mandatory");
+		}
+
+		StockInvoiceRequest req = new StockInvoiceRequest();
+		req.setUsrMappingId(ctx.usrMappingId);
+		req.setItemClass(itemClass);
+		req.setReferenceNumber(requireStr(body, "referenceNo"));
+		req.setEntryDate(entryDate);
+		req.setManufacturerId(requireInt(body, "manufacturerID"));
+		req.setSupplierId(requireInt(body, "supplierID"));
+		req.setInvoiceNumber(requireStr(body, "invoiceNo"));
+		req.setInvoiceDate(invoiceDate);
+		req.setInvoiceCost(invoiceCost);
+		req.setPurchaseOrderNumber(str(body, "poNo"));
+
+		List<JsonObject> items = array(body, "items");
+		if (items.isEmpty()) {
+			throw StockException.invalid("At least one item line is required");
+		}
+		Set<Integer> itemIds = new HashSet<>();
+		items.forEach(i -> itemIds.add(requireInt(i, "itemID")));
+		Map<Integer, Object[]> itemInfo = support.items(itemIds);
+		List<StockInvoiceRequest.StockInvoiceLineRequest> lines = new ArrayList<>();
+		BigDecimal total = BigDecimal.ZERO;
+		for (JsonObject i : items) {
+			Integer itemId = requireInt(i, "itemID");
+			support.requireItemOfClass(itemInfo, itemId, itemClass);
+			Integer qty = requireInt(i, "quantity");
+			BigDecimal unitCost = decimal(i, "unitCost");
+			if (qty <= 0) {
+				throw StockException.invalid("Quantity must be greater than zero for " + itemInfo.get(itemId)[0]);
+			}
+			if (unitCost == null || unitCost.signum() < 0) {
+				throw StockException.invalid("unitCost must be zero or more for " + itemInfo.get(itemId)[0]);
+			}
+			String batchNo = str(i, "batchNo");
+			Date expiry = date(i, "expiryDate");
+			if (StockSupport.isMedicines(itemClass) && (batchNo == null || expiry == null)) {
+				throw StockException.invalid("Batch number and expiry date are mandatory for medicine "
+						+ itemInfo.get(itemId)[0]);
+			}
+			if (expiry != null && !expiry.toLocalDate().isAfter(LocalDate.now())) {
+				throw StockException.invalid("Expiry date must be a future date for " + itemInfo.get(itemId)[0]);
+			}
+			StockInvoiceRequest.StockInvoiceLineRequest line = new StockInvoiceRequest.StockInvoiceLineRequest();
+			line.setItemId(itemId);
+			line.setQuantity(qty);
+			line.setPerItemCost(unitCost);
+			line.setBatchNo(batchNo);
+			line.setExpiryDate(expiry);
+			lines.add(line);
+			total = total.add(unitCost.multiply(BigDecimal.valueOf(qty)));
+		}
+		req.setLines(lines);
+
+		StockInvoice saved;
+		try {
+			saved = stockEntryService.saveStockInvoice(req, ctx.userId, ctx.storeId, ctx.providerServiceMapId);
+		} catch (IllegalArgumentException e) {
+			throw StockException.invalid(e.getMessage());
+		}
+		Integer id = saved.getStockInvoiceId();
+		String number = support.nextNumber("STE", ctx);
+		em.createNativeQuery("UPDATE t_stock_invoice SET StockEntryNo = :n WHERE StockInvoiceID = :id")
+				.setParameter("n", number).setParameter("id", id).executeUpdate();
+		for (StockInvoiceRequest.StockInvoiceLineRequest l : lines) {
+			support.ledger(ctx.storeId, l.getItemId(), l.getBatchNo(), l.getExpiryDate(), "STOCK_ENTRY",
+					l.getQuantity(), 0, l.getPerItemCost(), "STOCK_ENTRY", id, number, ctx.userName);
+		}
+		support.audit("STOCK_ENTRY", id, "SAVE", null, number, ctx.userName);
+
+		BigDecimal totalLine = money(total);
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("stockEntryID", id);
+		m.put("stockEntryNo", number);
+		m.put("totalLineAmount", totalLine);
+		m.put("invoiceCostMismatch", money(invoiceCost).compareTo(totalLine) != 0);
+		return m;
+	}
+
+	/* SE2 inventory/stockEntry/list */
+	@Transactional(readOnly = true)
+	public Map<String, Object> listStockEntries(StockContext ctx, JsonObject body) {
+		requireNationalView(ctx);
+		Date from = date(body, "fromDate");
+		Date to = date(body, "toDate");
+		StringBuilder where = new StringBuilder(" WHERE (si.Deleted IS NULL OR si.Deleted = 0)");
+		if (ctx.hasStore()) {
+			where.append(" AND si.FacilityID = :store");
+		}
+		if (from != null) {
+			where.append(" AND si.EntryDate >= :from");
+		}
+		if (to != null) {
+			where.append(" AND si.EntryDate <= :to");
+		}
+		int pageNo = StockSupport.pageNo(body);
+		int pageSize = StockSupport.pageSize(body);
+		Query count = em.createNativeQuery("SELECT COUNT(*) FROM t_stock_invoice si" + where);
+		Query q = em.createNativeQuery(stockEntrySelect() + where
+				+ " ORDER BY si.EntryDate DESC, si.StockInvoiceID DESC LIMIT :off, :size");
+		for (Query x : List.of(count, q)) {
+			if (ctx.hasStore()) {
+				x.setParameter("store", ctx.storeId);
+			}
+			if (from != null) {
+				x.setParameter("from", from);
+			}
+			if (to != null) {
+				x.setParameter("to", to);
+			}
+		}
+		q.setParameter("off", (pageNo - 1) * pageSize).setParameter("size", pageSize);
+		List<Map<String, Object>> items = new ArrayList<>();
+		for (Object r : q.getResultList()) {
+			items.add(stockEntryHeader(ctx, (Object[]) r));
+		}
+		return page(items, ((Number) count.getSingleResult()).longValue());
+	}
+
+	/* SE3 inventory/stockEntry/getByID */
+	@Transactional(readOnly = true)
+	public Map<String, Object> getStockEntry(StockContext ctx, JsonObject body) {
+		requireNationalView(ctx);
+		Integer id = requireInt(body, "stockEntryID");
+		@SuppressWarnings("unchecked")
+		List<Object[]> rows = em.createNativeQuery(stockEntrySelect()
+				+ " WHERE si.StockInvoiceID = :id AND (si.Deleted IS NULL OR si.Deleted = 0)").setParameter("id", id)
+				.getResultList();
+		if (rows.isEmpty()) {
+			throw StockException.invalid("Stock entry " + id + " was not found");
+		}
+		Object[] h = rows.get(0);
+		if (ctx.hasStore() && !ctx.storeId.equals(toInt(h[13]))) {
+			throw StockException.forbidden("This stock entry belongs to another store");
+		}
+		Map<String, Object> m = stockEntryHeader(ctx, h);
+		@SuppressWarnings("unchecked")
+		List<Object[]> lines = em.createNativeQuery("SELECT l.StockInvoiceLineID, l.ItemID, i.ItemCode, i.ItemName, "
+				+ "l.Quantity, l.PerItemCost, l.LineAmount, l.BatchNo, l.ExpiryDate FROM t_stock_invoice_line l "
+				+ "LEFT JOIN m_item i ON i.ItemID = l.ItemID WHERE l.StockInvoiceID = :id "
+				+ "AND (l.Deleted IS NULL OR l.Deleted = 0) ORDER BY l.StockInvoiceLineID").setParameter("id", id)
+				.getResultList();
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (Object[] l : lines) {
+			Map<String, Object> x = new LinkedHashMap<>();
+			x.put("stockEntryLineID", toInt(l[0]));
+			x.put("itemID", toInt(l[1]));
+			x.put("itemCode", l[2]);
+			x.put("itemName", l[3]);
+			x.put("quantity", toIntOrZero(l[4]));
+			if (ctx.canViewPrice) {
+				x.put("unitCost", money(l[5]));
+				x.put("lineAmount", money(l[6]));
+			}
+			x.put("batchNo", l[7]);
+			x.put("expiryDate", dateStr(l[8]));
+			out.add(x);
+		}
+		m.put("items", out);
+		return m;
+	}
+
+	private static String stockEntrySelect() {
+		return "SELECT si.StockInvoiceID, si.StockEntryNo, si.EntryDate, si.ReferenceNumber, si.ItemClass, "
+				+ "si.InvoiceNumber, si.InvoiceDate, si.InvoiceCost, si.PurchaseOrderNumber, si.ManufacturerID, "
+				+ "m.ManufacturerName, si.SupplierID, s.SupplierName, si.FacilityID, si.CreatedBy, "
+				+ "(SELECT COUNT(*) FROM t_stock_invoice_line l WHERE l.StockInvoiceID = si.StockInvoiceID "
+				+ "AND (l.Deleted IS NULL OR l.Deleted = 0)), "
+				+ "(SELECT SUM(l.LineAmount) FROM t_stock_invoice_line l WHERE l.StockInvoiceID = si.StockInvoiceID "
+				+ "AND (l.Deleted IS NULL OR l.Deleted = 0)) "
+				+ "FROM t_stock_invoice si LEFT JOIN m_manufacturer m ON m.ManufacturerID = si.ManufacturerID "
+				+ "LEFT JOIN m_supplier s ON s.SupplierID = si.SupplierID";
+	}
+
+	private Map<String, Object> stockEntryHeader(StockContext ctx, Object[] r) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("stockEntryID", toInt(r[0]));
+		m.put("stockEntryNo", r[1]);
+		m.put("entryDate", dateStr(r[2]));
+		m.put("referenceNo", r[3]);
+		m.put("itemClass", r[4]);
+		m.put("invoiceNo", r[5]);
+		m.put("invoiceDate", dateStr(r[6]));
+		m.put("poNo", r[8]);
+		m.put("manufacturerID", toInt(r[9]));
+		m.put("manufacturerName", r[10]);
+		m.put("supplierID", toInt(r[11]));
+		m.put("supplierName", r[12]);
+		m.put("storeID", toInt(r[13]));
+		m.put("createdBy", r[14]);
+		m.put("lineCount", toIntOrZero(r[15]));
+		if (ctx.canViewPrice) {
+			BigDecimal total = money(r[16]);
+			m.put("invoiceCost", money(r[7]));
+			m.put("totalLineAmount", total);
+			m.put("invoiceCostMismatch", r[7] != null && total != null && money(r[7]).compareTo(total) != 0);
+		}
+		return m;
+	}
+
+	private void requireNationalStoreManager(StockContext ctx) {
+		support.requireLevel(ctx, "save a stock entry against invoice", StockContext.NATIONAL);
+		String role = ctx.roleName == null ? "" : ctx.roleName.toLowerCase(Locale.ROOT);
+		if (!ctx.approver && !role.contains("super admin") && !role.contains("superadmin")) {
+			throw StockException.forbidden("Only the National Store Manager, SuperAdmin or Inventory SuperAdmin "
+					+ "can save a stock entry against invoice");
+		}
+	}
+
+	private void requireNationalView(StockContext ctx) {
+		if (!ctx.isLevel(StockContext.NATIONAL) && !ctx.globalViewer) {
+			throw StockException.forbidden("Stock entries against invoice are kept at the National store");
+		}
+	}
+
+	/* ================================================================== */
+	/* 3.4 Stock Transfer (top-down) */
+	/* ================================================================== */
+
+	/* TR1 inventory/transfer/getNewTransferInfo */
+	@Transactional(readOnly = true)
+	public Map<String, Object> getNewTransferInfo(StockContext ctx) {
+		requireSender(ctx);
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("transferNo", support.previewNumber("TRF", ctx));
+		m.put("transferDate", LocalDate.now().toString());
+		m.put("fromStoreID", ctx.storeId);
+		m.put("fromStoreName", ctx.storeName);
+		return m;
+	}
+
+	/* TR2 inventory/transfer/save */
+	@Transactional
+	public Map<String, Object> saveTransfer(StockContext ctx, JsonObject body) {
+		requireSender(ctx);
+		String referenceNo = requireStr(body, "referenceNo");
+		String itemClass = StockSupport.normalizeItemClass(requireStr(body, "itemClass"));
+		Integer toStoreId = resolveDestination(ctx, integer(body, "toStateID"), integer(body, "toDistrictID"),
+				integer(body, "toBlockID"));
+		if (toStoreId.equals(ctx.storeId)) {
+			throw StockException.invalid("The destination cannot be your own store");
+		}
+		Integer indentId = integer(body, "indentID");
+
+		List<JsonObject> items = array(body, "items");
+		if (items.isEmpty()) {
+			throw StockException.invalid("At least one item line is required");
+		}
+		Set<Integer> itemIds = new HashSet<>();
+		items.forEach(i -> itemIds.add(requireInt(i, "itemID")));
+		Map<Integer, Object[]> itemInfo = support.items(itemIds);
+		Map<String, Integer> totals = new LinkedHashMap<>();
+		for (JsonObject i : items) {
+			Integer itemId = requireInt(i, "itemID");
+			support.requireItemOfClass(itemInfo, itemId, itemClass);
+			String batchNo = requireStr(i, "batchNo");
+			int qty = requireInt(i, "quantity");
+			if (qty <= 0) {
+				throw StockException.invalid("Quantity must be greater than zero for " + itemInfo.get(itemId)[0]);
+			}
+			totals.merge(itemId + "|" + batchNo, qty, Integer::sum);
+		}
+
+		// lock order: indent first (same as /indent and /inventoryMovement), then stock rows
+		if (indentId != null) {
+			IndentTransferCheck check = new IndentTransferCheck();
+			check.setAgainstIndentId(indentId);
+			check.setUsrMappingId(ctx.usrMappingId);
+			check.setFromFacilityId(ctx.storeId);
+			check.setToFacilityId(toStoreId);
+			int index = 0;
+			for (JsonObject i : items) {
+				IndentTransferCheck.Line line = new IndentTransferCheck.Line();
+				line.setLineIndex(index++);
+				line.setIndentItemId(integer(i, "indentItemID"));
+				line.setItemId(requireInt(i, "itemID"));
+				line.setTransferredQuantity(requireInt(i, "quantity"));
+				check.getLines().add(line);
+			}
+			try {
+				indentService.lockAndValidateTransfer(ctx.userId, check);
+			} catch (IndentException e) {
+				throw new StockException(e.getStatusCode() == IndentException.FORBIDDEN ? StockException.FORBIDDEN
+						: StockException.VALIDATION, e.getMessage());
+			}
+		}
+
+		// take stock per item + batch (row locks) and keep expiry / cost for the lines
+		Map<String, StockSupport.Taken> taken = new LinkedHashMap<>();
+		for (Map.Entry<String, Integer> t : totals.entrySet()) {
+			String[] k = t.getKey().split("\\|", 2);
+			taken.put(t.getKey(), support.takeStock(ctx.storeId, Integer.valueOf(k[0]), k[1], t.getValue(), "Transfer"));
+		}
+
+		String number = support.nextNumber("TRF", ctx);
+		em.createNativeQuery("INSERT INTO t_inventory_movement (MovementNumber, MovementType, MovementDate, "
+				+ "ReferenceNumber, FromFacilityID, ToFacilityID, AgainstIndentID, Status, Remarks, CreatedBy, Deleted, "
+				+ "ChallanNo, ItemClass) VALUES (:n, 'TRANSFER', CURDATE(), :r, :f, :t, :ind, 'In Transit', :rem, :u, 0, "
+				+ ":ch, :ic)").setParameter("n", number).setParameter("r", referenceNo).setParameter("f", ctx.storeId)
+				.setParameter("t", toStoreId).setParameter("ind", indentId).setParameter("rem", str(body, "remarks"))
+				.setParameter("u", ctx.userName).setParameter("ch", str(body, "challanNo"))
+				.setParameter("ic", itemClass).executeUpdate();
+		Integer transferId = support.lastInsertId();
+		for (JsonObject i : items) {
+			Integer itemId = requireInt(i, "itemID");
+			String batchNo = requireStr(i, "batchNo");
+			int qty = requireInt(i, "quantity");
+			StockSupport.Taken tk = taken.get(itemId + "|" + batchNo);
+			em.createNativeQuery("INSERT INTO t_inventory_movement_line (MovementID, IndentItemID, ItemID, BatchNo, "
+					+ "ExpiryDate, TransferredQuantity, UnitCost, Remarks, Deleted) "
+					+ "VALUES (:m, :ii, :i, :b, :e, :q, :c, :rem, 0)").setParameter("m", transferId)
+					.setParameter("ii", indentId == null ? null : integer(i, "indentItemID")).setParameter("i", itemId)
+					.setParameter("b", batchNo).setParameter("e", tk.expiryDate).setParameter("q", qty)
+					.setParameter("c", tk.unitCost == null ? null : tk.unitCost.setScale(2, RoundingMode.HALF_UP))
+					.setParameter("rem", str(i, "remarks")).executeUpdate();
+			support.ledger(ctx.storeId, itemId, batchNo, tk.expiryDate, "TRANSFER_OUT", 0, qty, tk.unitCost,
+					"TRANSFER", transferId, number, ctx.userName);
+		}
+		String indentStatus = null;
+		if (indentId != null) {
+			indentStatus = indentService.refreshFulfilmentInTransaction(indentId, ctx.userName);
+		}
+		support.audit("INVENTORY_MOVEMENT", transferId, "SAVE", null, "In Transit", ctx.userName);
+
+		Object[] dest = support.facility(toStoreId);
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("transferID", transferId);
+		m.put("transferNo", number);
+		m.put("transferDate", LocalDate.now().toString());
+		m.put("toStoreID", toStoreId);
+		m.put("toStoreName", dest == null ? null : dest[1]);
+		m.put("status", "In Transit");
+		if (indentId != null) {
+			m.put("indentID", indentId);
+			m.put("indentStatus", indentStatus);
+		}
+		return m;
+	}
+
+	/**
+	 * The deepest location sent is the destination. National: State (+ District (+ Block)).
+	 * State: a District of its own state. District: a Block / TU of its own district.
+	 */
+	private Integer resolveDestination(StockContext ctx, Integer stateId, Integer districtId, Integer blockId) {
+		if (ctx.isLevel(StockContext.NATIONAL)) {
+			if (stateId == null) {
+				throw StockException.invalid("toStateID is mandatory");
+			}
+			if (blockId != null && districtId == null) {
+				throw StockException.invalid("toDistrictID is mandatory when toBlockID is sent");
+			}
+		} else if (ctx.isLevel(StockContext.STATE)) {
+			if (districtId == null || blockId != null) {
+				throw StockException.invalid("A State store must send a District of its own state (toDistrictID only)");
+			}
+			stateId = ctx.stateId;
+		} else if (ctx.isLevel(StockContext.DISTRICT)) {
+			if (blockId == null) {
+				throw StockException.invalid("A District store must send a Block / TU of its own district (toBlockID)");
+			}
+			stateId = ctx.stateId;
+			if (districtId != null && !districtId.equals(ctx.districtId)) {
+				throw StockException.forbidden("A District store can transfer only to blocks / TUs of its own district");
+			}
+			districtId = ctx.districtId;
+		}
+		if (districtId != null) {
+			Object st = single("SELECT d.StateID FROM m_district d WHERE d.DistrictID = :id", districtId);
+			if (st == null || !stateId.equals(toInt(st))) {
+				throw StockException.invalid("District " + districtId + " is not in state " + stateId);
+			}
+		}
+		if (blockId != null) {
+			Object di = single("SELECT b.DistrictID FROM m_districtblock b WHERE b.BlockID = :id", blockId);
+			if (di == null || !districtId.equals(toInt(di))) {
+				throw StockException.invalid("Block / TU " + blockId + " is not in district " + districtId);
+			}
+		}
+		Object store;
+		if (blockId != null) {
+			store = single("SELECT MIN(f.FacilityID) FROM m_facility f WHERE f.BlockID = :id "
+					+ "AND (f.Deleted IS NULL OR f.Deleted = 0)", blockId);
+		} else if (districtId != null) {
+			store = single("SELECT MIN(f.FacilityID) FROM m_facility f WHERE f.DistrictID = :id AND f.BlockID IS NULL "
+					+ "AND (f.Deleted IS NULL OR f.Deleted = 0)", districtId);
+		} else {
+			store = single("SELECT MIN(f.FacilityID) FROM m_facility f WHERE f.StateID = :id AND f.DistrictID IS NULL "
+					+ "AND f.BlockID IS NULL AND (f.Deleted IS NULL OR f.Deleted = 0)", stateId);
+		}
+		if (store == null) {
+			throw StockException.invalid("The destination location has no active Inventory store");
+		}
+		return toInt(store);
+	}
+
+	/* TR3 inventory/transfer/list */
+	@Transactional(readOnly = true)
+	public Map<String, Object> listTransfers(StockContext ctx, JsonObject body) {
+		String direction = requireStr(body, "direction");
+		boolean sent = direction.equalsIgnoreCase("Sent");
+		if (!sent && !direction.equalsIgnoreCase("Incoming")) {
+			throw StockException.invalid("direction must be Sent or Incoming");
+		}
+		String status = str(body, "status");
+		Date from = date(body, "fromDate");
+		Date to = date(body, "toDate");
+		StringBuilder where = new StringBuilder(" WHERE m.MovementType = 'TRANSFER' AND m.Deleted = 0 AND m."
+				+ (sent ? "FromFacilityID" : "ToFacilityID") + " = :store");
+		if (status != null) {
+			where.append(" AND REPLACE(REPLACE(UPPER(m.Status), ' ', '_'), '-', '_') = :st");
+		}
+		if (from != null) {
+			where.append(" AND m.MovementDate >= :from");
+		}
+		if (to != null) {
+			where.append(" AND m.MovementDate <= :to");
+		}
+		int pageNo = StockSupport.pageNo(body);
+		int pageSize = StockSupport.pageSize(body);
+		Query count = em.createNativeQuery("SELECT COUNT(*) FROM t_inventory_movement m" + where);
+		Query q = em.createNativeQuery("SELECT m.MovementID, m.MovementNumber, m.MovementDate, m.ReferenceNumber, "
+				+ "m.FromFacilityID, m.ToFacilityID, m.Status, m.AgainstIndentID, m.ChallanNo, m.ItemClass, "
+				+ "(SELECT COUNT(*) FROM t_inventory_movement_line l WHERE l.MovementID = m.MovementID AND l.Deleted = 0), "
+				+ "(SELECT SUM(l.TransferredQuantity) FROM t_inventory_movement_line l WHERE l.MovementID = m.MovementID "
+				+ "AND l.Deleted = 0), DATEDIFF(CURDATE(), m.MovementDate) FROM t_inventory_movement m" + where
+				+ " ORDER BY m.MovementDate DESC, m.MovementID DESC LIMIT :off, :size");
+		for (Query x : List.of(count, q)) {
+			x.setParameter("store", ctx.storeId);
+			if (status != null) {
+				x.setParameter("st", normStatus(status));
+			}
+			if (from != null) {
+				x.setParameter("from", from);
+			}
+			if (to != null) {
+				x.setParameter("to", to);
+			}
+		}
+		q.setParameter("off", (pageNo - 1) * pageSize).setParameter("size", pageSize);
+		@SuppressWarnings("unchecked")
+		List<Object[]> rows = q.getResultList();
+		Set<Integer> storeIds = new HashSet<>();
+		rows.forEach(r -> {
+			storeIds.add(toInt(r[4]));
+			storeIds.add(toInt(r[5]));
+		});
+		Map<Integer, String[]> stores = support.storeLocations(storeIds);
+		List<Map<String, Object>> items = new ArrayList<>();
+		for (Object[] r : rows) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("transferID", toInt(r[0]));
+			m.put("transferNo", r[1]);
+			m.put("transferDate", dateStr(r[2]));
+			m.put("referenceNo", r[3]);
+			m.put("fromStoreID", toInt(r[4]));
+			m.put("fromStoreName", name(stores, toInt(r[4])));
+			m.put("toStoreID", toInt(r[5]));
+			m.put("toStoreName", name(stores, toInt(r[5])));
+			m.put("status", r[6]);
+			m.put("indentID", toInt(r[7]));
+			m.put("challanNo", r[8]);
+			m.put("itemClass", r[9]);
+			m.put("itemCount", toIntOrZero(r[10]));
+			m.put("totalQuantity", toIntOrZero(r[11]));
+			String st = normStatus((String) r[6]);
+			m.put("ageingDays", st.equals("IN_TRANSIT") || st.equals("PARTIALLY_RECEIVED") ? toIntOrZero(r[12]) : null);
+			items.add(m);
+		}
+		return page(items, ((Number) count.getSingleResult()).longValue());
+	}
+
+	/* TR4 inventory/transfer/getReceipt: everything to print the Transfer Receipt */
+	@Transactional(readOnly = true)
+	public Map<String, Object> getTransferReceipt(StockContext ctx, JsonObject body) {
+		Integer id = requireInt(body, "transferID");
+		Object[] h = transferHeader(id);
+		Integer from = toInt(h[4]);
+		Integer to = toInt(h[5]);
+		if (!ctx.globalViewer && !(ctx.hasStore() && (ctx.storeId.equals(from) || ctx.storeId.equals(to)))) {
+			throw StockException.forbidden("This transfer belongs to other stores");
+		}
+		Map<Integer, String[]> stores = support.storeLocations(List.of(from, to));
+		boolean showPrice = ctx.canViewPrice && ctx.isLevel(StockContext.NATIONAL);
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("transferID", id);
+		m.put("transferNo", h[1]);
+		m.put("transferDate", dateStr(h[2]));
+		m.put("referenceNo", h[3]);
+		m.put("status", h[6]);
+		m.put("challanNo", h[8]);
+		m.put("itemClass", h[9]);
+		m.put("remarks", h[10]);
+		m.put("fromStore", storeBlock(from, stores.get(from)));
+		m.put("toStore", storeBlock(to, stores.get(to)));
+		List<Map<String, Object>> items = new ArrayList<>();
+		for (Object[] l : transferLines(id)) {
+			Map<String, Object> x = new LinkedHashMap<>();
+			x.put("transferItemID", toInt(l[0]));
+			x.put("itemID", toInt(l[1]));
+			x.put("itemName", l[2]);
+			x.put("batchNo", l[3]);
+			x.put("expiryDate", dateStr(l[4]));
+			x.put("quantity", toIntOrZero(l[5]));
+			if (showPrice) {
+				x.put("unitPrice", money(l[6]));
+			}
+			items.add(x);
+		}
+		m.put("items", items);
+		return m;
+	}
+
+	/* TR5 inventory/transfer/cancel: only while In Transit and nothing received; reverses the ledger */
+	@Transactional
+	public Map<String, Object> cancelTransfer(StockContext ctx, JsonObject body) {
+		requireSender(ctx);
+		Integer id = requireInt(body, "transferID");
+		String reason = requireStr(body, "reason");
+		Object[] h = transferHeader(id);
+		if (!normStatus((String) h[6]).equals("IN_TRANSIT")) {
+			throw StockException.invalid("Only an In Transit transfer can be cancelled (status: " + h[6] + ")");
+		}
+		List<Object[]> lines = transferLines(id);
+		Map<String, Object> m = new LinkedHashMap<>();
+		try {
+			var movement = movementService.cancelTransfer(id, reason, ctx.userId, ctx.storeId);
+			m.put("indentStatus", movement.getIndentStatus());
+		} catch (IllegalArgumentException e) {
+			throw StockException.invalid(e.getMessage());
+		} catch (IndentException e) {
+			throw new StockException(e.getStatusCode() == IndentException.FORBIDDEN ? StockException.FORBIDDEN
+					: StockException.VALIDATION, e.getMessage());
+		}
+		for (Object[] l : lines) {
+			support.ledger(ctx.storeId, toInt(l[1]), (String) l[3], StockSupport.toDate(l[4]), "TRANSFER_CANCEL",
+					toIntOrZero(l[5]), 0, l[6] == null ? null : new BigDecimal(l[6].toString()), "TRANSFER", id,
+					(String) h[1], ctx.userName);
+		}
+		m.put("transferID", id);
+		m.put("status", "Cancelled");
+		return m;
+	}
+
+	/* ------------------------------------------------------------------ */
+
+	/** [MovementID, MovementNumber, MovementDate, ReferenceNumber, From, To, Status, AgainstIndentID, ChallanNo, ItemClass, Remarks]. */
+	Object[] transferHeader(Integer id) {
+		@SuppressWarnings("unchecked")
+		List<Object[]> rows = em.createNativeQuery("SELECT m.MovementID, m.MovementNumber, m.MovementDate, "
+				+ "m.ReferenceNumber, m.FromFacilityID, m.ToFacilityID, m.Status, m.AgainstIndentID, m.ChallanNo, "
+				+ "m.ItemClass, m.Remarks FROM t_inventory_movement m WHERE m.MovementID = :id "
+				+ "AND m.MovementType = 'TRANSFER' AND m.Deleted = 0").setParameter("id", id).getResultList();
+		if (rows.isEmpty()) {
+			throw StockException.invalid("Transfer " + id + " was not found");
+		}
+		return rows.get(0);
+	}
+
+	/** [MovementLineID, ItemID, ItemName, BatchNo, ExpiryDate, TransferredQuantity, UnitCost]. */
+	@SuppressWarnings("unchecked")
+	List<Object[]> transferLines(Integer id) {
+		return em.createNativeQuery("SELECT l.MovementLineID, l.ItemID, i.ItemName, l.BatchNo, l.ExpiryDate, "
+				+ "l.TransferredQuantity, l.UnitCost FROM t_inventory_movement_line l LEFT JOIN m_item i "
+				+ "ON i.ItemID = l.ItemID WHERE l.MovementID = :id AND l.Deleted = 0 ORDER BY l.MovementLineID")
+				.setParameter("id", id).getResultList();
+	}
+
+	private void requireSender(StockContext ctx) {
+		support.requireLevel(ctx, "transfer stock (Block / TU can only return stock)", StockContext.NATIONAL,
+				StockContext.STATE, StockContext.DISTRICT);
+		if (!ctx.approver) {
+			throw StockException.forbidden("Only a National, State or District Store Manager can transfer stock");
+		}
+	}
+
+	private Object single(String sql, Integer id) {
+		@SuppressWarnings("unchecked")
+		List<Object> rows = em.createNativeQuery(sql).setParameter("id", id).getResultList();
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	private static Map<String, Object> storeBlock(Integer id, String[] s) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("storeID", id);
+		m.put("storeName", s == null ? null : s[0]);
+		m.put("stateName", s == null ? null : s[1]);
+		m.put("districtName", s == null ? null : s[2]);
+		m.put("blockName", s == null ? null : s[3]);
+		return m;
+	}
+
+	private static String name(Map<Integer, String[]> stores, Integer id) {
+		String[] s = stores.get(id);
+		return s == null ? null : s[0];
+	}
+
+	private static Date requireDate(JsonObject body, String key) {
+		Date d = date(body, key);
+		if (d == null) {
+			throw StockException.invalid(key + " is mandatory");
+		}
+		return d;
+	}
+
+	static Map<String, Object> page(List<Map<String, Object>> items, long totalCount) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		m.put("items", items);
+		m.put("totalCount", totalCount);
+		return m;
+	}
+}

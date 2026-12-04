@@ -7,9 +7,29 @@
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
+-- 0. t_indent is the LEGACY AMRIT Inventory / MMU van-sync table. This
+--    module uses t_indent_request. Earlier versions of this script added
+--    StoreManagerID / StoreManagerName / IX_Indent_StoreManager to the legacy
+--    t_indent by mistake; remove them only when t_indent is the legacy table
+--    (it has VanID) and the columns are present.
+-- ---------------------------------------------------------------------
+SET @legacy := (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+                AND TABLE_NAME = 't_indent' AND COLUMN_NAME = 'VanID');
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE()
+             AND TABLE_NAME = 't_indent' AND INDEX_NAME = 'IX_Indent_StoreManager');
+SET @ddl := IF(@legacy > 0 AND @idx > 0, 'ALTER TABLE t_indent DROP INDEX IX_Indent_StoreManager',
+               'SELECT ''legacy t_indent: no IX_Indent_StoreManager to remove''');
+PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+SET @col := (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+             AND TABLE_NAME = 't_indent' AND COLUMN_NAME = 'StoreManagerID');
+SET @ddl := IF(@legacy > 0 AND @col > 0, 'ALTER TABLE t_indent DROP COLUMN StoreManagerID, DROP COLUMN StoreManagerName',
+               'SELECT ''legacy t_indent: no store manager columns to remove''');
+PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- ---------------------------------------------------------------------
 -- 1. Indent header
 -- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS t_indent (
+CREATE TABLE IF NOT EXISTS t_indent_request (
     IndentID              INT           NOT NULL AUTO_INCREMENT,
     IndentNumber          VARCHAR(50)   NOT NULL COMMENT 'IND/<StoreCode>/<YYYY>/<000001>',
     IndentDate            DATE          NOT NULL,
@@ -43,29 +63,29 @@ CREATE TABLE IF NOT EXISTS t_indent (
     KEY IX_Indent_To_Status_Submitted (ToFacilityID, Status, SubmittedDate)
 );
 
--- 1a. Store manager columns (for databases where t_indent already exists)
+-- 1a. Store manager columns (for databases where t_indent_request already exists)
 SET @col_exists := (SELECT COUNT(*) FROM information_schema.COLUMNS
-                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't_indent'
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't_indent_request'
                       AND COLUMN_NAME = 'StoreManagerID');
 SET @ddl := IF(@col_exists = 0,
-    'ALTER TABLE t_indent ADD COLUMN StoreManagerID INT NULL AFTER ToFacilityID, ADD COLUMN StoreManagerName VARCHAR(255) NULL AFTER StoreManagerID',
-    'SELECT ''t_indent.StoreManagerID already exists''');
+    'ALTER TABLE t_indent_request ADD COLUMN StoreManagerID INT NULL AFTER ToFacilityID, ADD COLUMN StoreManagerName VARCHAR(255) NULL AFTER StoreManagerID',
+    'SELECT ''t_indent_request.StoreManagerID already exists''');
 PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 SET @idx_exists := (SELECT COUNT(*) FROM information_schema.STATISTICS
-                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't_indent'
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't_indent_request'
                       AND INDEX_NAME = 'IX_Indent_StoreManager');
 SET @ddl := IF(@idx_exists = 0,
-    'CREATE INDEX IX_Indent_StoreManager ON t_indent (StoreManagerID)',
+    'CREATE INDEX IX_Indent_StoreManager ON t_indent_request (StoreManagerID)',
     'SELECT ''IX_Indent_StoreManager already exists''');
 PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- 1b. Register date-range filter
 SET @idx_exists := (SELECT COUNT(*) FROM information_schema.STATISTICS
-                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't_indent'
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't_indent_request'
                       AND INDEX_NAME = 'IX_Indent_Date');
 SET @ddl := IF(@idx_exists = 0,
-    'CREATE INDEX IX_Indent_Date ON t_indent (IndentDate)',
+    'CREATE INDEX IX_Indent_Date ON t_indent_request (IndentDate)',
     'SELECT ''IX_Indent_Date already exists''');
 PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
@@ -103,7 +123,7 @@ CREATE TABLE IF NOT EXISTS t_indent_item (
     KEY IX_IndentItem_Indent (IndentID),
     KEY IX_IndentItem_Item (ItemID),
     KEY IX_IndentItem_Asset (AssetCategoryID),
-    CONSTRAINT FK_IndentItem_Indent FOREIGN KEY (IndentID) REFERENCES t_indent (IndentID),
+    CONSTRAINT FK_IndentItem_Indent FOREIGN KEY (IndentID) REFERENCES t_indent_request (IndentID),
     CONSTRAINT CK_IndentItem_RequestedQty CHECK (RequestedQty > 0),
     CONSTRAINT CK_IndentItem_ApprovedQty CHECK (ApprovedQty IS NULL OR (ApprovedQty >= 0 AND ApprovedQty <= RequestedQty)),
     CONSTRAINT CK_IndentItem_Target CHECK (ItemID IS NOT NULL OR AssetCategoryID IS NOT NULL)
@@ -130,11 +150,11 @@ CREATE TABLE IF NOT EXISTS t_indent_status_history (
 -- 3a. v1.3 columns for databases where the tables already exist
 -- ---------------------------------------------------------------------
 SET @col_exists := (SELECT COUNT(*) FROM information_schema.COLUMNS
-                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't_indent'
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't_indent_request'
                       AND COLUMN_NAME = 'CancelReason');
 SET @ddl := IF(@col_exists = 0,
-    'ALTER TABLE t_indent ADD COLUMN CancelReason TEXT NULL AFTER FulfilledDate, ADD COLUMN CancelledBy VARCHAR(100) NULL AFTER CancelReason, ADD COLUMN CancelledDate DATETIME NULL AFTER CancelledBy',
-    'SELECT ''t_indent.CancelReason already exists''');
+    'ALTER TABLE t_indent_request ADD COLUMN CancelReason TEXT NULL AFTER FulfilledDate, ADD COLUMN CancelledBy VARCHAR(100) NULL AFTER CancelReason, ADD COLUMN CancelledDate DATETIME NULL AFTER CancelledBy',
+    'SELECT ''t_indent_request.CancelReason already exists''');
 PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 SET @col_exists := (SELECT COUNT(*) FROM information_schema.COLUMNS
@@ -205,12 +225,12 @@ PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 -- =====================================================================
 -- ROLLBACK (run manually only if the migration must be reverted)
 -- =====================================================================
--- ALTER TABLE t_indent DROP COLUMN CancelledDate, DROP COLUMN CancelledBy, DROP COLUMN CancelReason;  -- only if keeping t_indent
+-- ALTER TABLE t_indent_request DROP COLUMN CancelledDate, DROP COLUMN CancelledBy, DROP COLUMN CancelReason;  -- only if keeping t_indent_request
 -- ALTER TABLE t_indent_status_history DROP COLUMN ActorFacilityID;  -- only if keeping the table
--- ALTER TABLE t_indent DROP COLUMN StoreManagerName, DROP COLUMN StoreManagerID;  -- only if keeping t_indent
+-- ALTER TABLE t_indent_request DROP COLUMN StoreManagerName, DROP COLUMN StoreManagerID;  -- only if keeping t_indent_request
 -- DROP TABLE IF EXISTS t_indent_status_history;
 -- DROP TABLE IF EXISTS t_indent_item;
--- DROP TABLE IF EXISTS t_indent;
+-- DROP TABLE IF EXISTS t_indent_request;
 -- DROP TABLE IF EXISTS t_indent_sequence;
 -- ALTER TABLE m_itemfacilitymapping DROP COLUMN ThresholdLevel;
 -- DROP INDEX IX_InventoryMovement_AgainstIndent ON t_inventory_movement;
