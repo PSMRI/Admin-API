@@ -21,7 +21,8 @@
 */
 package com.iemr.admin.data.employeemaster;
 
-
+import java.util.List;
+import java.util.Map;
 
 import com.google.gson.annotations.Expose;
 import com.iemr.admin.utils.mapper.OutputMapper;
@@ -158,6 +159,11 @@ public class V_Userservicerolemapping {
 	@Transient
 	@Expose
 	private String ruralUrban;
+
+	// Clinical Specialist doctor: [{vanID, vanName}] of the linked camps; null for other roles
+	@Transient
+	@Expose
+	private List<Map<String, Object>> camps;
 
     @Expose
 	@Column(name="teleConsultation")

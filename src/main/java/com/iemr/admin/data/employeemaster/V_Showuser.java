@@ -258,6 +258,35 @@ public class V_Showuser {
 	   @Transient
 	   private Boolean lockedDueToFailedAttempts;
 
+	   // Clinical Specialist doctor details from m_user; filled by getEmployeeDetails4 for doctors only
+	   @Expose
+	   @Transient
+	   private Boolean isClinicianSpecialist;
+
+	   @Expose
+	   @Transient
+	   private String whatsAppNo;
+
+	   @Expose
+	   @Transient
+	   private String place;
+
+	   @Expose
+	   @Transient
+	   private String registrationNo;
+
+	   @Expose
+	   @Transient
+	   private String placeOfWork;
+
+	   @Expose
+	   @Transient
+	   private String specialisation;
+
+	   @Expose
+	   @Transient
+	   private String specialistType;
+
 	 
 	 
 	 
@@ -956,6 +985,62 @@ public class V_Showuser {
 
 	public void setLockedDueToFailedAttempts(Boolean lockedDueToFailedAttempts) {
 		this.lockedDueToFailedAttempts = lockedDueToFailedAttempts;
+	}
+
+	public Boolean getIsClinicianSpecialist() {
+		return isClinicianSpecialist;
+	}
+
+	public void setIsClinicianSpecialist(Boolean isClinicianSpecialist) {
+		this.isClinicianSpecialist = isClinicianSpecialist;
+	}
+
+	public String getWhatsAppNo() {
+		return whatsAppNo;
+	}
+
+	public void setWhatsAppNo(String whatsAppNo) {
+		this.whatsAppNo = whatsAppNo;
+	}
+
+	public String getPlace() {
+		return place;
+	}
+
+	public void setPlace(String place) {
+		this.place = place;
+	}
+
+	public String getRegistrationNo() {
+		return registrationNo;
+	}
+
+	public void setRegistrationNo(String registrationNo) {
+		this.registrationNo = registrationNo;
+	}
+
+	public String getPlaceOfWork() {
+		return placeOfWork;
+	}
+
+	public void setPlaceOfWork(String placeOfWork) {
+		this.placeOfWork = placeOfWork;
+	}
+
+	public String getSpecialisation() {
+		return specialisation;
+	}
+
+	public void setSpecialisation(String specialisation) {
+		this.specialisation = specialisation;
+	}
+
+	public String getSpecialistType() {
+		return specialistType;
+	}
+
+	public void setSpecialistType(String specialistType) {
+		this.specialistType = specialistType;
 	}
 
 

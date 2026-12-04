@@ -24,6 +24,7 @@ package com.iemr.admin.service.employeemaster;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -77,6 +78,8 @@ import com.iemr.admin.repo.employeemaster.V_UserservicerolemappingRepo;
 import com.iemr.admin.repository.facilitytype.M_facilitytypeRepo;
 import com.iemr.admin.repository.rolemaster.M_UserservicerolemappingForRoleProviderAdminRepo;
 import com.iemr.admin.repository.store.MainStoreRepo;
+import com.iemr.admin.service.clinicalspecialist.ClinicalSpecialistCampService;
+import com.iemr.admin.service.clinicalspecialist.ClinicalSpecialistUserService;
 import com.iemr.admin.service.user.EncryptUserPassword;
 import com.iemr.admin.utils.response.OutputResponse;
 
@@ -112,6 +115,12 @@ class EmployeeMasterServiceImplTest {
 
     @Mock
     private RoleRepo roleRepo;
+
+    @Mock
+    private ClinicalSpecialistUserService clinicalSpecialistUserService;
+
+    @Mock
+    private ClinicalSpecialistCampService clinicalSpecialistCampService;
 
     @Mock
     private EmployeeMasterRepo employeeMasterRepo;
@@ -717,6 +726,51 @@ class EmployeeMasterServiceImplTest {
         }
 
         @Test
+        @DisplayName("should add the Clinical Specialist details of a doctor")
+        void getEmployeeDetails4_shouldAddClinicianSpecialistDetails() {
+            V_Showuser user = new V_Showuser();
+            user.setUserID(USER_ID);
+            M_User1 record = new M_User1();
+            record.setUserID(USER_ID);
+            record.setIsClinicianSpecialist(Boolean.TRUE);
+            record.setWhatsAppNo("9437012345");
+            record.setPlace("Raipur");
+            record.setRegistrationNo("NMC-1");
+            record.setPlaceOfWork("DH Raipur");
+            record.setSpecialisation("Pulmonology");
+            record.setSpecialistType("CHEST_PHYSICIAN");
+            when(v_ShowuserRepo.EmployeeDetails4(77)).thenReturn(new ArrayList<>(List.of(user)));
+            when(employeeMasterRepoo.findByUserIDIn(anyList())).thenReturn(new ArrayList<>(List.of(record)));
+
+            V_Showuser enriched = service.getEmployeeDetails4(77).get(0);
+
+            assertTrue(enriched.getIsClinicianSpecialist());
+            assertEquals("9437012345", enriched.getWhatsAppNo());
+            assertEquals("Raipur", enriched.getPlace());
+            assertEquals("NMC-1", enriched.getRegistrationNo());
+            assertEquals("DH Raipur", enriched.getPlaceOfWork());
+            assertEquals("Pulmonology", enriched.getSpecialisation());
+            assertEquals("CHEST_PHYSICIAN", enriched.getSpecialistType());
+        }
+
+        @Test
+        @DisplayName("should mark other users as not Clinical Specialists, without doctor details")
+        void getEmployeeDetails4_shouldLeaveOtherUsersWithoutDoctorDetails() {
+            V_Showuser user = new V_Showuser();
+            user.setUserID(USER_ID);
+            M_User1 record = new M_User1();
+            record.setUserID(USER_ID);
+            record.setWhatsAppNo("9437012345");
+            when(v_ShowuserRepo.EmployeeDetails4(77)).thenReturn(new ArrayList<>(List.of(user)));
+            when(employeeMasterRepoo.findByUserIDIn(anyList())).thenReturn(new ArrayList<>(List.of(record)));
+
+            V_Showuser enriched = service.getEmployeeDetails4(77).get(0);
+
+            assertFalse(enriched.getIsClinicianSpecialist());
+            assertNull(enriched.getWhatsAppNo());
+        }
+
+        @Test
         @DisplayName("should answer an empty result without asking for user records")
         void getEmployeeDetails4_shouldAnswerEmptyWithoutFurtherLookups() {
             when(v_ShowuserRepo.EmployeeDetails4(77)).thenReturn(new ArrayList<>());
@@ -950,6 +1004,33 @@ class EmployeeMasterServiceImplTest {
     @Nested
     @DisplayName("getMappedRole")
     class GetMappedRoleTests {
+
+        @Test
+        @DisplayName("should add the camps of a Clinical Specialist doctor, and none to other roles")
+        void getMappedRole_shouldAddClinicalSpecialistCamps() {
+            V_Userservicerolemapping doctor = new V_Userservicerolemapping();
+            doctor.setuSRMappingID(9001);
+            doctor.setUserID(2526);
+            doctor.setRoleName("Clinical Specialist");
+            doctor.setStateID(8);
+            doctor.setWorkingDistrictID("301");
+            V_Userservicerolemapping nurse = new V_Userservicerolemapping();
+            nurse.setuSRMappingID(9002);
+            nurse.setUserID(3117);
+            nurse.setRoleName("Nurse");
+            nurse.setStateID(8);
+            nurse.setWorkingDistrictID("301");
+            when(v_UserservicerolemappingRepo.getAllRoleOfProvider(77))
+                    .thenReturn(new ArrayList<>(List.of(doctor, nurse)));
+            when(employeeMasterRepo.getFacilityInfoByMappingIDs(anyList())).thenReturn(new ArrayList<>());
+            when(clinicalSpecialistCampService.campsOfDoctors(List.of(2526)))
+                    .thenReturn(Map.of(2526, List.of(Map.of("vanID", 409, "vanName", "Bagidora Van2"))));
+
+            List<V_Userservicerolemapping> answered = service.getMappedRole(77);
+
+            assertEquals(409, answered.get(0).getCamps().get(0).get("vanID"));
+            assertNull(answered.get(1).getCamps());
+        }
 
         @Test
         @DisplayName("should split the stored village columns back into lists")

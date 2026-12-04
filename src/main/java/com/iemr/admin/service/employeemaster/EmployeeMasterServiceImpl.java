@@ -62,6 +62,8 @@ import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.gson.JsonParser;
 import com.iemr.admin.service.stoptbteam.StopTBTeamService;
+import com.iemr.admin.service.clinicalspecialist.ClinicalSpecialistCampService;
+import com.iemr.admin.service.clinicalspecialist.ClinicalSpecialistUserService;
 import com.iemr.admin.data.blocking.M_Providerservicemapping_Blocking;
 import com.iemr.admin.data.employeemaster.EmployeeSignature;
 import com.iemr.admin.data.employeemaster.M_Community;
@@ -134,6 +136,14 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 
 	@Autowired
 	private StopTBTeamService stopTBTeamService;
+
+	@Autowired
+	private ClinicalSpecialistUserService clinicalSpecialistUserService;
+
+	@Autowired
+	private ClinicalSpecialistCampService clinicalSpecialistCampService;
+
+	private static final String CLINICAL_SPECIALIST_ROLE = "Clinical Specialist";
 
 	@Autowired
 	private M_ReligionRepo m_ReligionRepo;
@@ -354,6 +364,8 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 		// Fix 4 + Fix 16 + Fix 17: validate each mapping before any save
 		for (M_UserServiceRoleMapping2 mapping : resList1) {
 			stopTBTeamService.validateTeam(mapping.getProviderServiceMapID(), mapping.getVanID());
+			// Clinical Specialist doctor: camps (vanIDs) are checked before anything is saved
+			clinicalSpecialistCampService.checkCamps(mapping);
 			M_Role role = null;
 			if (mapping.getRoleID() != null) {
 				role = roleRepo.findByRoleID(mapping.getRoleID());
@@ -451,6 +463,9 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 				vanID = (Integer) current;
 			}
 			stopTBTeamService.applyTeam(mapping.getUserID(), mapping.getProviderServiceMapID(), vanID);
+		}
+		for (M_UserServiceRoleMapping2 mapping : resList1) {
+			clinicalSpecialistCampService.saveCamps(mapping, mapping.getCreatedBy());
 		}
 		return reslist;
 	}
@@ -951,6 +966,9 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 	@Override
 	public ArrayList<M_User1> createNewUser(List<M_User1> newUserData) throws Exception {
 
+		// Clinical Specialist doctors (isClinicianSpecialist = true): check their extra details
+		clinicalSpecialistUserService.checkNewUsers(newUserData);
+
 		for (M_User1 user : newUserData) {
 			if (user.getPassword() != null)
 				user.setPassword(generateStrongPassword(user.getPassword()));
@@ -1149,6 +1167,7 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 		boolean activeRow = !Boolean.TRUE.equals(usrRole.getDeleted());
 		if (activeRow) {
 			stopTBTeamService.validateTeam(usrRole.getProviderServiceMapID(), usrRole.getVanID());
+			clinicalSpecialistCampService.checkCamps(usrRole);
 		}
 		M_UserServiceRoleMapping2 data = employeeMasterRepo.save(usrRole);
 		if (ENABLE_CTI_USER_CREATION) {
@@ -1184,6 +1203,13 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 		// Stop TB team (AMM-2496): the same team on all of the user's role rows.
 		if (activeRow) {
 			stopTBTeamService.applyTeam(usrRole.getUserID(), usrRole.getProviderServiceMapID(), usrRole.getVanID());
+		}
+		// Clinical Specialist doctor: save the camps sent with the role, or unlink them all when the role is removed
+		String by = usrRole.getModifiedBy() != null ? usrRole.getModifiedBy() : "Admin";
+		if (activeRow) {
+			clinicalSpecialistCampService.saveCamps(usrRole, by);
+		} else {
+			clinicalSpecialistCampService.unlinkCampsOfRemovedRole(usrRole, by);
 		}
 		return data;
 	}
@@ -1305,9 +1331,26 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 					mapping.setTeleConsultation(mapping.getTeleConsultation());
 				mappedRoles.add(mapping);
 			}
+			addClinicalSpecialistCamps(mappedRoles);
 		}
 		return mappedRoles;
 		//return getData;
+	}
+
+	/** Clinical Specialist rows get the doctor's camps ([{vanID, vanName}]), loaded in one query. */
+	private void addClinicalSpecialistCamps(List<V_Userservicerolemapping> mappings) {
+		List<Integer> doctorIDs = new ArrayList<>();
+		for (V_Userservicerolemapping mapping : mappings) {
+			if (CLINICAL_SPECIALIST_ROLE.equals(mapping.getRoleName()) && mapping.getUserID() != null) {
+				doctorIDs.add(mapping.getUserID());
+			}
+		}
+		Map<Integer, List<Map<String, Object>>> camps = clinicalSpecialistCampService.campsOfDoctors(doctorIDs);
+		for (V_Userservicerolemapping mapping : mappings) {
+			if (CLINICAL_SPECIALIST_ROLE.equals(mapping.getRoleName())) {
+				mapping.setCamps(camps.getOrDefault(mapping.getUserID(), new ArrayList<>()));
+			}
+		}
 	}
 
 	@Override
@@ -1374,6 +1417,7 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 
 		for (V_Showuser user : users) {
 			enrichAccountLockState(user, userRecords.get(user.getUserID()));
+			enrichClinicianSpecialistDetails(user, userRecords.get(user.getUserID()));
 		}
 		return users;
 	}
@@ -1387,6 +1431,24 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 		user.setFailedAttempt(userRecord.getFailedAttempt() != null ? userRecord.getFailedAttempt() : 0);
 		user.setLockTimestamp(lockTimestamp);
 		user.setLockedDueToFailedAttempts(Boolean.TRUE.equals(userRecord.getDeleted()) && lockTimestamp != null);
+	}
+
+	/** Clinical Specialist doctor: adds the flag and the doctor's extra details; other users get the flag only. */
+	private void enrichClinicianSpecialistDetails(V_Showuser user, M_User1 userRecord) {
+		if (userRecord == null) {
+			return;
+		}
+		boolean doctor = Boolean.TRUE.equals(userRecord.getIsClinicianSpecialist());
+		user.setIsClinicianSpecialist(doctor);
+		if (!doctor) {
+			return;
+		}
+		user.setWhatsAppNo(userRecord.getWhatsAppNo());
+		user.setPlace(userRecord.getPlace());
+		user.setRegistrationNo(userRecord.getRegistrationNo());
+		user.setPlaceOfWork(userRecord.getPlaceOfWork());
+		user.setSpecialisation(userRecord.getSpecialisation());
+		user.setSpecialistType(userRecord.getSpecialistType());
 	}
 
 	@Override

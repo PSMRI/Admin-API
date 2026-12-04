@@ -34,6 +34,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import com.iemr.admin.data.employeemaster.M_User1;
 import com.iemr.admin.data.employeemaster.M_UserDemographics;
 import com.iemr.admin.data.employeemaster.M_UserServiceRoleMapping2;
+import com.iemr.admin.service.clinicalspecialist.ClinicalSpecialistUserService;
 import com.iemr.admin.service.employeemaster.EmployeeMasterInter;
 import com.iemr.admin.service.employeemaster.M_DesignationInter;
 import com.iemr.admin.service.employeemaster.USRAgentMappingService;
@@ -57,6 +58,9 @@ abstract class EmployeeMasterFixture {
 
     @Mock
     protected USRAgentMappingService usrAgentMappingService;
+
+    @Mock
+    protected ClinicalSpecialistUserService clinicalSpecialistUserService;
 
     @InjectMocks
     protected EmployeeMasterController controller;
