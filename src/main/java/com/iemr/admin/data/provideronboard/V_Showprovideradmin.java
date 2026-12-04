@@ -43,6 +43,52 @@ public class V_Showprovideradmin {
 	@Expose
 	@Column(name = "USRMappingID")
 	private Integer uSRMappingID;
+
+	// filled from m_userservicerolemapping in ServiceProvider_ServiceImpl.getProviderAdmins()
+	@Expose
+	@Transient
+	private Integer districtID;
+	@Expose
+	@Transient
+	private String districtName;
+	@Expose
+	@Transient
+	private Integer blockID;
+	@Expose
+	@Transient
+	private String blockName;
+
+	public Integer getDistrictID() {
+		return districtID;
+	}
+
+	public void setDistrictID(Integer districtID) {
+		this.districtID = districtID;
+	}
+
+	public String getDistrictName() {
+		return districtName;
+	}
+
+	public void setDistrictName(String districtName) {
+		this.districtName = districtName;
+	}
+
+	public Integer getBlockID() {
+		return blockID;
+	}
+
+	public void setBlockID(Integer blockID) {
+		this.blockID = blockID;
+	}
+
+	public String getBlockName() {
+		return blockName;
+	}
+
+	public void setBlockName(String blockName) {
+		this.blockName = blockName;
+	}
 	@Expose
 	@Column(name = "UserID")
 	private Integer userID;

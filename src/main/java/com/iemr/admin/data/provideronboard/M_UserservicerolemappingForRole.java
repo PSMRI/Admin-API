@@ -76,6 +76,16 @@ public class M_UserservicerolemappingForRole {
 	@Expose
 	@Column(name = "WorkingLocationID")
 	private Integer workingLocationID;
+	// District / Block level provider admin mapping (adminPermissionType = District Admin / Block Admin)
+	@Expose
+	@Column(name = "DistrictID")
+	private Integer districtID;
+	@Expose
+	@Column(name = "Blockid")
+	private Integer blockID;
+	@Expose
+	@Column(name = "BlockName")
+	private String blockName;
 	@Expose
 	@Column(name = "Deleted", insertable = false, updatable = true)
 	private Boolean deleted;
@@ -183,6 +193,36 @@ public class M_UserservicerolemappingForRole {
 
 	public Timestamp getLastModDate() {
 		return lastModDate;
+	}
+
+
+	public Integer getDistrictID() {
+		return districtID;
+	}
+
+
+	public void setDistrictID(Integer districtID) {
+		this.districtID = districtID;
+	}
+
+
+	public Integer getBlockID() {
+		return blockID;
+	}
+
+
+	public void setBlockID(Integer blockID) {
+		this.blockID = blockID;
+	}
+
+
+	public String getBlockName() {
+		return blockName;
+	}
+
+
+	public void setBlockName(String blockName) {
+		this.blockName = blockName;
 	}
 
 

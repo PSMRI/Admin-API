@@ -21,7 +21,19 @@
 */
 package com.iemr.admin.to.blocking;
 
+import java.util.List;
+
 public class BlockingTO {
+ // index aligned with serviceProviderMapID1, sent by Provider Admin - Provider Mapping UI
+ private List<LocationDetailTO> locationDetails;
+
+public List<LocationDetailTO> getLocationDetails() {
+	return locationDetails;
+}
+
+public void setLocationDetails(List<LocationDetailTO> locationDetails) {
+	this.locationDetails = locationDetails;
+}
  private Integer serviceID1[];
  
  private Integer stateID1[];

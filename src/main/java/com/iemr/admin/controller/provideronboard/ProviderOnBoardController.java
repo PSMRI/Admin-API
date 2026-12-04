@@ -90,6 +90,7 @@ import com.iemr.admin.to.SubCat2;
 import com.iemr.admin.to.SubServiceTO;
 import com.iemr.admin.to.SubServiceTO2;
 import com.iemr.admin.to.blocking.BlockingTO;
+import com.iemr.admin.to.blocking.LocationDetailTO;
 import com.iemr.admin.utils.exception.IEMRException;
 import com.iemr.admin.utils.mapper.InputMapper;
 import com.iemr.admin.utils.response.OutputResponse;
@@ -2558,8 +2559,18 @@ public class ProviderOnBoardController {
 			List<M_UserservicerolemappingForRole> resList = new ArrayList<M_UserservicerolemappingForRole>();
 			int x = 0;
 			Integer[] ProviderServiceMapID = null;
+			// adminPermissionType based State / District / Block rules
+			for (int r = 0; r < blockingto2.size(); r++) {
+				String validationError = serviceProvider_ServiceImpl.validateLocationMapping(
+						createServiceProvider.get(r).getUserID(), blockingto2.get(r).getLocationDetails());
+				if (validationError != null) {
+					response.setError(5000, validationError);
+					return response.toString();
+				}
+			}
 			for (BlockingTO blockingto : blockingto2) {
 				ProviderServiceMapID = blockingto.getServiceProviderMapID1();
+				List<LocationDetailTO> locationDetails = blockingto.getLocationDetails();
 				M_UserservicerolemappingForRole providerDetails = createServiceProvider.get(x);
 				for (int i = 0; i < ProviderServiceMapID.length; i++) {
 					resDataMap = new M_UserservicerolemappingForRole();
@@ -2567,6 +2578,13 @@ public class ProviderOnBoardController {
 					resDataMap.setRoleID(11);
 					resDataMap.setProviderServiceMapID(ProviderServiceMapID[i]);
 					resDataMap.setCreatedBy(providerDetails.getCreatedBy());
+					// District / Block admin: location is index aligned with serviceProviderMapID1
+					if (locationDetails != null && i < locationDetails.size() && locationDetails.get(i) != null) {
+						LocationDetailTO location = locationDetails.get(i);
+						resDataMap.setDistrictID(location.getDistrictID());
+						resDataMap.setBlockID(location.getBlockID());
+						resDataMap.setBlockName(location.getBlockName());
+					}
 					resList.add(resDataMap);
 				}
 				x++;
@@ -2586,6 +2604,56 @@ public class ProviderOnBoardController {
 
 	}
 
+	@Operation(summary = "Get states / districts / blocks assigned to a provider admin")
+	@RequestMapping(value = "/m/role/locationScope", headers = "Authorization", method = {
+			RequestMethod.POST }, produces = { "application/json" })
+	public String getAdminLocationScope(@RequestBody String request) {
+		OutputResponse response = new OutputResponse();
+		logger.debug("locationScope request " + request);
+		try {
+			JsonObject requestObj = JsonParser.parseString(request).getAsJsonObject();
+			if (!requestObj.has("userID") || requestObj.get("userID").isJsonNull()) {
+				response.setError(5000, "userID is required");
+				return response.toString();
+			}
+			Integer userID = requestObj.get("userID").getAsInt();
+			Integer serviceID = (requestObj.has("serviceID") && !requestObj.get("serviceID").isJsonNull())
+					? requestObj.get("serviceID").getAsInt()
+					: null;
+			Map<String, Object> scope = serviceProvider_ServiceImpl.getAdminLocationScope(userID, serviceID);
+			response.setResponse(new com.google.gson.GsonBuilder().serializeNulls().create().toJson(scope));
+		} catch (Exception e) {
+			logger.error("getting admin location scope failed with exception " + e.getMessage(), e);
+			response.setError(e);
+		}
+		return response.toString();
+	}
+
+	@Operation(summary = "Get state / district / block dropdown options for the logged-in provider admin")
+	@RequestMapping(value = "/m/role/locationOptions", headers = "Authorization", method = {
+			RequestMethod.POST }, produces = { "application/json" })
+	public String getAdminLocationOptions(@RequestBody String request) {
+		OutputResponse response = new OutputResponse();
+		logger.debug("locationOptions request " + request);
+		try {
+			JsonObject requestObj = JsonParser.parseString(request).getAsJsonObject();
+			if (!requestObj.has("userID") || requestObj.get("userID").isJsonNull()) {
+				response.setError(5000, "userID is required");
+				return response.toString();
+			}
+			Integer userID = requestObj.get("userID").getAsInt();
+			Integer serviceID = (requestObj.has("serviceID") && !requestObj.get("serviceID").isJsonNull())
+					? requestObj.get("serviceID").getAsInt()
+					: null;
+			Map<String, Object> options = serviceProvider_ServiceImpl.getAdminLocationOptions(userID, serviceID);
+			response.setResponse(new com.google.gson.GsonBuilder().serializeNulls().create().toJson(options));
+		} catch (Exception e) {
+			logger.error("getting admin location options failed with exception " + e.getMessage(), e);
+			response.setError(e);
+		}
+		return response.toString();
+	}
+
 	@Operation(summary = "Edit mapping provider admin to provider")
 	@RequestMapping(value = "/editmappingProviderAdmintoProvider", headers = "Authorization", method = {
 			RequestMethod.POST }, produces = { "application/json" })
@@ -2601,6 +2669,12 @@ public class ProviderOnBoardController {
 					.getPADataForEdit(serviceProvider_Model.getuSRMappingID());
 			getdataforedit.setProviderServiceMapID(serviceProvider_Model.getProviderServiceMapID());
 			getdataforedit.setModifiedBy(serviceProvider_Model.getModifiedBy());
+			// District / Block admin: update location only when UI sends it (state level edit keeps existing)
+			if (serviceProvider_Model.getDistrictID() != null) {
+				getdataforedit.setDistrictID(serviceProvider_Model.getDistrictID());
+				getdataforedit.setBlockID(serviceProvider_Model.getBlockID());
+				getdataforedit.setBlockName(serviceProvider_Model.getBlockName());
+			}
 			M_UserservicerolemappingForRole saveEditedData = serviceProvider_ServiceImpl
 					.insertEditedData(getdataforedit);
 			response.setResponse(saveEditedData.toString());
