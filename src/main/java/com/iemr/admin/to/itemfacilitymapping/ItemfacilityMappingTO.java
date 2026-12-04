@@ -24,6 +24,28 @@ package com.iemr.admin.to.itemfacilitymapping;
 public class ItemfacilityMappingTO {
 	private Integer itemID1[];
 
+	/** One threshold for every item in itemID1 (optional, whole number >= 0). */
+	private Integer thresholdLevel;
+
+	/** One threshold per item, same order as itemID1 (optional; overrides thresholdLevel). */
+	private Integer thresholdLevels[];
+
+	public Integer getThresholdLevel() {
+		return thresholdLevel;
+	}
+
+	public void setThresholdLevel(Integer thresholdLevel) {
+		this.thresholdLevel = thresholdLevel;
+	}
+
+	public Integer[] getThresholdLevels() {
+		return thresholdLevels;
+	}
+
+	public void setThresholdLevels(Integer[] thresholdLevels) {
+		this.thresholdLevels = thresholdLevels;
+	}
+
 	public Integer[] getItemID1() {
 		return itemID1;
 	}

@@ -74,7 +74,8 @@ public class M_itemfacilitymappingImpl implements M_itemfacilitymappingInter {
 		ArrayList<Object[]> resultSet = m_itemfacilitymappingRepo.getItemforSubstore(providerServiceMapID, facilityID);
 		 for (Object[] objects : resultSet) {
              if (objects != null && objects.length >= 3) {
-                   itemForsubStore.add(new M_itemfacilitymapping((Integer) objects[0], (String) objects[1],(Boolean) objects[2],(Integer) objects[3]));
+                   itemForsubStore.add(new M_itemfacilitymapping((Integer) objects[0], (String) objects[1],(Boolean) objects[2],(Integer) objects[3],
+                		   objects.length > 4 ? (Integer) objects[4] : null));
              }
 
 			// logger.debug("for getting state " + resultSet);
@@ -88,12 +89,16 @@ public class M_itemfacilitymappingImpl implements M_itemfacilitymappingInter {
 	public ArrayList<V_fetchItemFacilityMap> getAllFacilityMappedData(Integer providerServiceMapID) {
 		ArrayList<V_fetchItemFacilityMap> data = v_fetchItemFacilityMapRepo
 				.getAllFacilityMappedData(providerServiceMapID);
+		fillThresholds(data);
 		return data;
 	}
 
 	@Override
 	public ArrayList<V_fetchItemFacilityMap> getItemMappingsByFacilityID(Integer facilityID) {
-		return v_fetchItemFacilityMapRepo.getItemMappingsByFacilityAndSubStores(facilityID);
+		ArrayList<V_fetchItemFacilityMap> data = v_fetchItemFacilityMapRepo
+				.getItemMappingsByFacilityAndSubStores(facilityID);
+		fillThresholds(data);
+		return data;
 	}
 
 	@Override
@@ -131,4 +136,32 @@ public class M_itemfacilitymappingImpl implements M_itemfacilitymappingInter {
 		// TODO Auto-generated method stub M_itemfacilitymapping
 		return m_itemfacilitymappingRepo.updateDeleteMap(storeID.getItemStoreMapID(),storeID.getDeleted());
 	};
+
+	@Override
+	public Integer updateThreshold(Integer itemFacilityMapID, Integer thresholdLevel, String modifiedBy) {
+		return m_itemfacilitymappingRepo.updateThreshold(itemFacilityMapID, thresholdLevel, modifiedBy);
+	}
+
+	/** The view has no ThresholdLevel column, so read it from the mapping table. */
+	private void fillThresholds(List<V_fetchItemFacilityMap> rows) {
+		if (rows == null || rows.isEmpty()) {
+			return;
+		}
+		List<Integer> ids = new ArrayList<>();
+		for (V_fetchItemFacilityMap r : rows) {
+			if (r.getItemFacilityMapID() != null) {
+				ids.add(r.getItemFacilityMapID());
+			}
+		}
+		if (ids.isEmpty()) {
+			return;
+		}
+		java.util.Map<Integer, Integer> thresholds = new java.util.HashMap<>();
+		for (Object[] t : m_itemfacilitymappingRepo.getThresholds(ids)) {
+			thresholds.put((Integer) t[0], (Integer) t[1]);
+		}
+		for (V_fetchItemFacilityMap r : rows) {
+			r.setThresholdLevel(thresholds.get(r.getItemFacilityMapID()));
+		}
+	}
 }

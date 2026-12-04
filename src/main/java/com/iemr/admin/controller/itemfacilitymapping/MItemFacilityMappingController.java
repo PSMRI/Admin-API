@@ -79,9 +79,20 @@ public class MItemFacilityMappingController {
 			for (ItemfacilityMappingTO blockingto : itemdeatails2) {
 				itemID = blockingto.getItemID1();
 				M_itemfacilitymapping mappingDetails = itemDetails.get(itemDetailsIndex);
+				Integer[] thresholds = blockingto.getThresholdLevels();
+				if (thresholds != null && thresholds.length != itemID.length) {
+					response.setError(400, "thresholdLevels must have one value per item in itemID1");
+					return response.toString();
+				}
 
 				for (int i = 0; i < itemID.length; i++) {
+					Integer threshold = thresholds != null ? thresholds[i] : blockingto.getThresholdLevel();
+					if (threshold != null && threshold < 0) {
+						response.setError(400, "thresholdLevel must be 0 or more (item " + itemID[i] + ")");
+						return response.toString();
+					}
 					resDataMap = new M_itemfacilitymapping();
+					resDataMap.setThresholdLevel(threshold);
 
 					resDataMap.setFacilityID(mappingDetails.getFacilityID());
 					resDataMap.setItemID(itemID[i]);
@@ -129,6 +140,14 @@ public class MItemFacilityMappingController {
 			getdataforedit.setMappingType(itemDetails.getMappingType());
 			getdataforedit.setProviderServiceMapID(itemDetails.getProviderServiceMapID());
 			getdataforedit.setStatus(itemDetails.getStatus());
+			// thresholdLevel changes only when the request sends the key (null clears it)
+			if (new com.google.gson.JsonParser().parse(editItemtoStrore).getAsJsonObject().has("thresholdLevel")) {
+				if (itemDetails.getThresholdLevel() != null && itemDetails.getThresholdLevel() < 0) {
+					response.setError(400, "thresholdLevel must be 0 or more");
+					return response.toString();
+				}
+				getdataforedit.setThresholdLevel(itemDetails.getThresholdLevel());
+			}
 
 			M_itemfacilitymapping data = M_itemfacilitymappingInter.saveEditedItem(getdataforedit);
 
@@ -143,6 +162,40 @@ public class MItemFacilityMappingController {
 
 		return response.toString();
 
+	}
+
+	@Operation(summary = "Change only the threshold (min) level of an item-to-store mapping. "
+			+ "Body: [{ itemFacilityMapID, thresholdLevel, modifiedBy }] or a single object; thresholdLevel null clears it")
+	@RequestMapping(value = "/updateItemStoreThreshold", headers = "Authorization", method = {
+			RequestMethod.POST }, produces = { "application/json" })
+	public String updateItemStoreThreshold(@RequestBody String body) {
+		OutputResponse response = new OutputResponse();
+		try {
+			String json = body.trim();
+			M_itemfacilitymapping[] rows = json.startsWith("[")
+					? InputMapper.gson().fromJson(json, M_itemfacilitymapping[].class)
+					: new M_itemfacilitymapping[] { InputMapper.gson().fromJson(json, M_itemfacilitymapping.class) };
+			for (M_itemfacilitymapping r : rows) {
+				if (r.getItemFacilityMapID() == null) {
+					response.setError(400, "itemFacilityMapID is required");
+					return response.toString();
+				}
+				if (r.getThresholdLevel() != null && r.getThresholdLevel() < 0) {
+					response.setError(400, "thresholdLevel must be 0 or more (mapping " + r.getItemFacilityMapID() + ")");
+					return response.toString();
+				}
+			}
+			int updated = 0;
+			for (M_itemfacilitymapping r : rows) {
+				updated += M_itemfacilitymappingInter.updateThreshold(r.getItemFacilityMapID(), r.getThresholdLevel(),
+						r.getModifiedBy());
+			}
+			response.setResponse("{\"updated\":" + updated + "}");
+		} catch (Exception e) {
+			logger.error("Unexpected error:", e);
+			response.setError(e);
+		}
+		return response.toString();
 	}
 
 	@Operation(summary = "Delete item to store")

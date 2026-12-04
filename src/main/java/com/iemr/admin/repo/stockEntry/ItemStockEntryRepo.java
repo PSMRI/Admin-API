@@ -64,4 +64,9 @@ public interface ItemStockEntryRepo extends CrudRepository<ItemStockEntry, Integ
 	
 	List<ItemStockEntry> findByFacilityIDAndItemIDAndDeletedAndQuantityInHandGreaterThanOrderByExpiryDateDesc(Integer facilityID,
 			Integer itemID, Boolean deleted,Integer qin);
+
+	List<ItemStockEntry> findByFacilityIDAndDeletedFalse(Integer facilityID);
+
+	List<ItemStockEntry> findByFacilityIDAndItemIDAndDeleted(Integer facilityID,
+			Integer itemID, Boolean deleted);
 }
