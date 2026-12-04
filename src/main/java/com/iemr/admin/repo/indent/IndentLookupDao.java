@@ -83,6 +83,32 @@ public class IndentLookupDao {
 		return q.getResultList();
 	}
 
+	/**
+	 * Stores of a Provider Admin (Provider Admin - Provider Mapping, role 11), for admins
+	 * who have no Inventory store mapping: the active facility at each mapped location,
+	 * by adminPermissionType - Block Admin: facility of the block; District Admin: district
+	 * facility (no block); State Admin: state facility (no district / block); National Admin
+	 * or no type: facility with no location. Rows ordered by FacilityID:
+	 * [USRMappingID, FacilityID, ProviderServiceMapID, RoleID, adminPermissionType, StateID, DistrictID, BlockID].
+	 */
+	@SuppressWarnings("unchecked")
+	public List<Object[]> findAdminStoreMappings(Integer userId) {
+		String perm = "LOWER(COALESCE(u.adminPermissionType, ''))";
+		return em.createNativeQuery("SELECT usr.USRMappingID, f.FacilityID, usr.ProviderServiceMapID, usr.RoleID, "
+				+ "u.adminPermissionType, psm.StateID, usr.DistrictID, usr.Blockid "
+				+ "FROM m_userservicerolemapping usr JOIN m_user u ON u.UserID = usr.UserID "
+				+ "JOIN m_providerservicemapping psm ON psm.ProviderServiceMapID = usr.ProviderServiceMapID "
+				+ "JOIN m_facility f ON (f.Deleted IS NULL OR f.Deleted = 0) AND ("
+				+ "(" + perm + " LIKE '%block%' AND f.BlockID = usr.Blockid) "
+				+ "OR (" + perm + " LIKE '%district%' AND f.DistrictID = usr.DistrictID AND f.BlockID IS NULL) "
+				+ "OR (" + perm + " LIKE '%state%' AND f.StateID = psm.StateID AND f.DistrictID IS NULL AND f.BlockID IS NULL) "
+				+ "OR (" + perm + " NOT LIKE '%block%' AND " + perm + " NOT LIKE '%district%' AND " + perm
+				+ " NOT LIKE '%state%' AND f.StateID IS NULL AND f.DistrictID IS NULL AND f.BlockID IS NULL)) "
+				+ "WHERE usr.UserID = :u AND usr.RoleID = 11 AND usr.Deleted = 0 "
+				+ "AND (u.Deleted IS NULL OR u.Deleted = 0) ORDER BY f.FacilityID, usr.USRMappingID")
+				.setParameter("u", userId).getResultList();
+	}
+
 	/** All active roles of a user, with or without a store. Rows: [RoleID, RoleName]. */
 	@SuppressWarnings("unchecked")
 	public List<Object[]> findUserRoles(Integer userId) {
