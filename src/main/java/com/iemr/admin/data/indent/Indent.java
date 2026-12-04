@@ -88,6 +88,10 @@ public class Indent {
 
 	/** Store manager (logged-in user) of the requesting store who raised / submitted the indent. */
 	@Expose
+	/** Admin above who gets the indent (sent by the admin screens). */
+	@Column(name = "ToUserID")
+	private Integer toUserId;
+
 	@Column(name = "StoreManagerID")
 	private Integer storeManagerId;
 
