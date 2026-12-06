@@ -41,4 +41,9 @@ public class SsdSyncRequest {
 	private Boolean allPages;
 	/** m_User.ServiceProviderID for new users (same as Bulk Upload). */
 	private Integer serviceProviderID;
+	/**
+	 * Replace the Employee ID of EMPLOYEE_ID_MISMATCH users with the SSD MCTS id.
+	 * Needs mctsIds; only those rows are touched and nothing is created.
+	 */
+	private Boolean replaceEmployeeId;
 }

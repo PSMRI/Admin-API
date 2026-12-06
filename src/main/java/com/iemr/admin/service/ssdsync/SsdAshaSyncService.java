@@ -76,7 +76,9 @@ import com.iemr.admin.service.rolemaster.Role_MasterInter;
  * <ul>
  * <li>username = mobile and same Employee ID → IN_SYSTEM, nothing to do;</li>
  * <li>username = mobile and Employee ID empty → UPDATE_EMPLOYEE_ID (sync fills it);</li>
- * <li>username = mobile with a different Employee ID → EMPLOYEE_ID_MISMATCH, not synced;</li>
+ * <li>username = mobile with a different Employee ID → EMPLOYEE_ID_MISMATCH, not synced by a
+ * normal sync; if no other user has the MCTS id it can be replaced on request
+ * (replaceEmployeeId = true with the MCTS ids);</li>
  * <li>Employee ID found on a user with another username → NEED_PHONE_UPDATE, not synced
  * ("Need to update phone number");</li>
  * <li>neither found → NEW (created), unless the mobile is another user's contact number,
@@ -149,7 +151,12 @@ public class SsdAshaSyncService {
 		}
 		int d = requireDistrict(request.getDistId());
 		int l = request.getLimit() == null || request.getLimit() < 1 ? 100 : Math.min(request.getLimit(), MAX_LIMIT);
-		boolean allPages = Boolean.TRUE.equals(request.getAllPages());
+		boolean replace = Boolean.TRUE.equals(request.getReplaceEmployeeId());
+		if (replace && (request.getMctsIds() == null
+				|| request.getMctsIds().stream().allMatch(x -> x == null || x.isBlank()))) {
+			throw new SsdSyncException("mctsIds is required to update Employee IDs");
+		}
+		boolean allPages = !replace && Boolean.TRUE.equals(request.getAllPages());
 		int firstPage = allPages ? 1 : (request.getPage() == null || request.getPage() < 1 ? 1 : request.getPage());
 		Set<String> only = new HashSet<>();
 		if (!allPages && request.getMctsIds() != null) {
@@ -170,6 +177,9 @@ public class SsdAshaSyncService {
 			for (SsdAshaRow row : classify(ssd.getData())) {
 				if (!only.isEmpty() && !only.contains(row.getMctsId())) {
 					continue;
+				}
+				if (replace) {
+					markForReplace(row);
 				}
 				apply(row, findSsd(ssd.getData(), row), masters, request.getServiceProviderID(), actor);
 				processed.add(row);
@@ -218,7 +228,14 @@ public class SsdAshaSyncService {
 			return;
 		}
 		try {
-			if (SsdAshaRow.ACTION_UPDATE_EMPLOYEE_ID.equals(row.getAction())) {
+			if (SsdAshaRow.ACTION_REPLACE_EMPLOYEE_ID.equals(row.getAction())) {
+				String old = row.getExistingEmployeeId();
+				Integer id = tx.execute(s -> updateEmployeeId(row, actor));
+				row.setSyncResult("UPDATED");
+				row.setSyncedUserId(id);
+				row.setMessage("Employee ID of username " + row.getMobile() + " changed from " + old + " to "
+						+ row.getMctsId());
+			} else if (SsdAshaRow.ACTION_UPDATE_EMPLOYEE_ID.equals(row.getAction())) {
 				Integer id = tx.execute(s -> updateEmployeeId(row, actor));
 				row.setSyncResult("UPDATED");
 				row.setSyncedUserId(id);
@@ -234,6 +251,8 @@ public class SsdAshaSyncService {
 			}
 			row.setInSystem(true);
 			row.setSyncable(false);
+			row.setEmployeeIdUpdatable(false);
+			row.setExistingEmployeeId(row.getMctsId());
 			row.setAction(SsdAshaRow.ACTION_NONE);
 			row.setMatchStatus(SsdAshaRow.IN_SYSTEM);
 		} catch (SsdSyncException e) {
@@ -252,9 +271,16 @@ public class SsdAshaSyncService {
 		if (Boolean.TRUE.equals(user.getDeleted())) {
 			throw new SsdSyncException("User " + user.getUserName() + " is deleted");
 		}
-		if (user.getEmployeeID() != null && !user.getEmployeeID().isBlank()
-				&& !user.getEmployeeID().trim().equals(row.getMctsId())) {
-			throw new SsdSyncException("User " + user.getUserName() + " now has Employee ID " + user.getEmployeeID());
+		// the user must still have the Employee ID seen when the row was classified
+		// (blank for UPDATE_EMPLOYEE_ID, the old value for REPLACE_EMPLOYEE_ID)
+		String current = trim(user.getEmployeeID());
+		String expected = SsdAshaRow.ACTION_REPLACE_EMPLOYEE_ID.equals(row.getAction()) ? row.getExistingEmployeeId()
+				: null;
+		if (current != null && !current.equals(expected) && !current.equals(row.getMctsId())) {
+			throw new SsdSyncException("User " + user.getUserName() + " now has Employee ID " + current);
+		}
+		if (!row.getMobile().equals(user.getUserName())) {
+			throw new SsdSyncException("User " + user.getUserID() + " now has username " + user.getUserName());
 		}
 		if (!userLookup.findActiveByEmployeeIds(List.of(row.getMctsId())).stream()
 				.allMatch(u -> u.getUserID().equals(user.getUserID()))) {
@@ -394,9 +420,14 @@ public class SsdAshaSyncService {
 						r.setSyncable(true);
 						r.setMessage("Username " + phone + " found without Employee ID; sync will add " + id);
 					}
+				} else if (byId != null) {
+					not(r, SsdAshaRow.EMPLOYEE_ID_MISMATCH, "Username " + phone + " has Employee ID " + emp
+							+ ", SSD has " + id + ", but " + id + " already belongs to username " + byId.getUserName()
+							+ "; cannot update");
 				} else {
 					not(r, SsdAshaRow.EMPLOYEE_ID_MISMATCH, "Username " + phone + " has Employee ID " + emp
-							+ ", SSD has " + id + "; please check");
+							+ ", SSD has " + id + "; use Update Employee ID to change it to " + id);
+					r.setEmployeeIdUpdatable(true);
 				}
 			} else if (byId != null) {
 				not(r, SsdAshaRow.NEED_PHONE_UPDATE, "Need to update phone number: Employee ID " + id
@@ -420,6 +451,20 @@ public class SsdAshaSyncService {
 			rows.add(r);
 		}
 		return rows;
+	}
+
+	/** replaceEmployeeId request: only updatable mismatch rows are changed, everything else is skipped. */
+	private static void markForReplace(SsdAshaRow row) {
+		if (row.isEmployeeIdUpdatable()) {
+			row.setAction(SsdAshaRow.ACTION_REPLACE_EMPLOYEE_ID);
+			row.setSyncable(true);
+		} else {
+			row.setSyncable(false);
+			if (SsdAshaRow.EMPLOYEE_ID_MISMATCH.equals(row.getMatchStatus())) {
+				return;
+			}
+			row.setMessage("Employee ID not updated: status is " + row.getMatchStatus() + ". " + row.getMessage());
+		}
 	}
 
 	private static void not(SsdAshaRow r, String status, String message) {
@@ -652,18 +697,21 @@ public class SsdAshaSyncService {
 		}
 		int inSystem = 0;
 		int syncable = 0;
+		int employeeIdUpdatable = 0;
 		for (SsdAshaRow r : rows) {
 			if (r.getMatchStatus() != null) {
 				c.merge(r.getMatchStatus(), 1, Integer::sum);
 			}
 			inSystem += r.isInSystem() ? 1 : 0;
 			syncable += r.isSyncable() ? 1 : 0;
+			employeeIdUpdatable += r.isEmployeeIdUpdatable() ? 1 : 0;
 		}
 		JsonObject o = new JsonObject();
 		o.addProperty("total", rows.size());
 		o.addProperty("inSystem", inSystem);
 		o.addProperty("notInSystem", rows.size() - inSystem);
 		o.addProperty("syncable", syncable);
+		o.addProperty("employeeIdUpdatable", employeeIdUpdatable);
 		c.forEach(o::addProperty);
 		return o;
 	}

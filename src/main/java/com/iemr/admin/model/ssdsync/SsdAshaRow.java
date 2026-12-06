@@ -48,6 +48,8 @@ public class SsdAshaRow {
 
 	public static final String ACTION_CREATE = "CREATE";
 	public static final String ACTION_UPDATE_EMPLOYEE_ID = "UPDATE_EMPLOYEE_ID";
+	/** Replace a mismatched Employee ID with the SSD MCTS id (only on explicit request). */
+	public static final String ACTION_REPLACE_EMPLOYEE_ID = "REPLACE_EMPLOYEE_ID";
 	public static final String ACTION_NONE = "NONE";
 
 	private Long slNo;
@@ -72,9 +74,15 @@ public class SsdAshaRow {
 	private String existingName;
 
 	private String matchStatus;
-	/** CREATE, UPDATE_EMPLOYEE_ID or NONE. */
+	/** CREATE, UPDATE_EMPLOYEE_ID, REPLACE_EMPLOYEE_ID or NONE. */
 	private String action;
 	private boolean syncable;
+	/**
+	 * EMPLOYEE_ID_MISMATCH rows only: true when the user's Employee ID can be replaced
+	 * with the SSD MCTS id (no other user has that MCTS id). Never done by a normal
+	 * sync; only when the request has replaceEmployeeId = true and lists the MCTS id.
+	 */
+	private boolean employeeIdUpdatable;
 	private String message;
 
 	/** Filled by sync: CREATED, UPDATED, SKIPPED or FAILED. */
