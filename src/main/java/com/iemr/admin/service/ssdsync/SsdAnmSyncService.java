@@ -209,7 +209,8 @@ public class SsdAnmSyncService {
 		if ((replace || force) && only.isEmpty()) {
 			throw new SsdSyncException("empIds is required to update Employee IDs or create same-name users");
 		}
-		boolean allPages = !replace && !force && Boolean.TRUE.equals(request.getAllPages());
+		// replace / force need empIds; with allPages they are looked up in the whole district
+		boolean allPages = Boolean.TRUE.equals(request.getAllPages());
 		List<SsdAnm> list = filtered(request.getDistrictName(), request.getDesignation(), false);
 		int l = request.getLimit() == null || request.getLimit() < 1 ? 100 : Math.min(request.getLimit(), MAX_LIMIT);
 		int totalPages = Math.max(1, (list.size() + l - 1) / l);
@@ -388,12 +389,14 @@ public class SsdAnmSyncService {
 		M_UserDemographics demo = new M_UserDemographics();
 		demo.setUserID(saved.getUserID());
 		demo.setCountryID(91);
-		String address = clip(join(clean(ssd.getFacilityName()), clean(ssd.getBphcName())), 100);
+		String[] addr = SsdAshaSyncService.splitAddress(join(clean(ssd.getFacilityName()), clean(ssd.getBphcName())));
 		Integer districtId = m.districtId(clean(ssd.getDistrictName()));
-		demo.setAddressLine1(address);
+		demo.setAddressLine1(addr[0]);
+		demo.setAddressLine2(addr[1]);
 		demo.setStateID(m.stateId);
 		demo.setDistrictID(districtId);
-		demo.setPermAddressLine1(address);
+		demo.setPermAddressLine1(addr[0]);
+		demo.setPermAddressLine2(addr[1]);
 		demo.setPermStateID(m.stateId);
 		demo.setPermDistrictID(districtId);
 		demo.setIsPresent(true);

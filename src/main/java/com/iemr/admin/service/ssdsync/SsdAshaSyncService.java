@@ -158,7 +158,8 @@ public class SsdAshaSyncService {
 				|| request.getMctsIds().stream().allMatch(x -> x == null || x.isBlank()))) {
 			throw new SsdSyncException("mctsIds is required to update Employee IDs");
 		}
-		boolean allPages = !replace && Boolean.TRUE.equals(request.getAllPages());
+		// replace needs mctsIds; with allPages they are looked up in the whole district
+		boolean allPages = Boolean.TRUE.equals(request.getAllPages());
 		int firstPage = allPages ? 1 : (request.getPage() == null || request.getPage() < 1 ? 1 : request.getPage());
 		Set<String> only = new HashSet<>();
 		// mctsIds with allPages: those ASHAs wherever they are in the district (register from SSD Mapping)
@@ -338,12 +339,14 @@ public class SsdAshaSyncService {
 		if (address == null || address.isEmpty()) {
 			address = clean(ssd.getVillage());
 		}
-		address = clip(address, 100);
+		String[] addr = splitAddress(address);
 		Integer districtId = m.districtId(clean(ssd.getDistrictName()));
-		demo.setAddressLine1(address);
+		demo.setAddressLine1(addr[0]);
+		demo.setAddressLine2(addr[1]);
 		demo.setStateID(m.stateId);
 		demo.setDistrictID(districtId);
-		demo.setPermAddressLine1(address);
+		demo.setPermAddressLine1(addr[0]);
+		demo.setPermAddressLine2(addr[1]);
 		demo.setPermStateID(m.stateId);
 		demo.setPermDistrictID(districtId);
 		demo.setIsPresent(true);
@@ -622,6 +625,34 @@ public class SsdAshaSyncService {
 			n.middle = clip(String.join(" ", rest.subList(1, rest.size() - 1)), 50);
 		}
 		return n;
+	}
+
+	/** Address line columns hold 50 characters (as in Employee Master). */
+	static final int ADDRESS_LINE_MAX = 50;
+
+	/**
+	 * Splits an address into line 1 and line 2 of at most 50 characters each, cutting at
+	 * a space or comma where possible; anything beyond line 2 is dropped.
+	 */
+	static String[] splitAddress(String address) {
+		String a = clean(address);
+		if (a == null || a.isEmpty()) {
+			return new String[] { null, null };
+		}
+		if (a.length() <= ADDRESS_LINE_MAX) {
+			return new String[] { a, null };
+		}
+		int cut = Math.max(a.lastIndexOf(' ', ADDRESS_LINE_MAX), a.lastIndexOf(',', ADDRESS_LINE_MAX - 1) + 1);
+		if (cut < 20) {
+			cut = ADDRESS_LINE_MAX;
+		}
+		String first = a.substring(0, cut).replaceAll("[,\\s]+$", "");
+		String rest = a.substring(cut).replaceAll("^[,\\s]+", "");
+		if (rest.length() > ADDRESS_LINE_MAX) {
+			int c2 = rest.lastIndexOf(' ', ADDRESS_LINE_MAX);
+			rest = rest.substring(0, c2 < 20 ? ADDRESS_LINE_MAX : c2).trim();
+		}
+		return new String[] { first, rest.isEmpty() ? null : rest };
 	}
 
 	/** Keeps the 10-digit Indian mobile; strips spaces, +91 / 91 / 0 prefixes. Null if invalid. */

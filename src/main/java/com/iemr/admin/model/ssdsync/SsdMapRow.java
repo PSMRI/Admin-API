@@ -41,6 +41,8 @@ public class SsdMapRow {
 	public static final String NOT_SUB_CENTRE = "NOT_SUB_CENTRE";
 	public static final String NO_VILLAGES = "NO_VILLAGES";
 	public static final String MAPPED_ELSEWHERE = "MAPPED_ELSEWHERE";
+	/** ASHA inactive in SSD (asha_status 0 / resign / death / inactive): not mapped. */
+	public static final String INACTIVE = "INACTIVE";
 
 	/** ASHA, ANM or CHO. */
 	private String kind;
@@ -56,6 +58,10 @@ public class SsdMapRow {
 	private Integer userID;
 	private String userName;
 	private String employeeID;
+	/** User found by username = SSD phone, but its Employee ID is blank / not the SSD id. */
+	private boolean employeeIdUpdatable;
+	/** SSD status text when inactive. */
+	private String ssdStatus;
 	private Integer roleID;
 	private String roleName;
 

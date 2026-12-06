@@ -128,6 +128,8 @@ public class SsdMappingService {
 		String block;
 		String facility;
 		Set<String> villages = new LinkedHashSet<>();
+		boolean inactive;
+		String status;
 	}
 
 	/** Everything a preview needs, loaded once. */
@@ -323,7 +325,10 @@ public class SsdMappingService {
 				r.setUserID(user.getUserID());
 				r.setUserName(user.getUserName());
 				r.setEmployeeID(trim(user.getEmployeeID()));
+				// found by phone: no user has the SSD id as Employee ID, so it can be set on this one
+				r.setEmployeeIdUpdatable(u.ssdId != null && !u.ssdId.equals(r.getEmployeeID()));
 			}
+			r.setSsdStatus(u.status);
 
 			// facility in the district
 			M_Facility f = null;
@@ -355,12 +360,16 @@ public class SsdMappingService {
 			M_UserServiceRoleMapping2 here = f == null ? null
 					: mine.stream().filter(m -> m.getFacilityID() != null && m.getFacilityID().equals(r.getFacilityID()))
 							.findFirst().orElse(null);
-			if (user == null) {
+			if (user == null && u.inactive) {
+				set(r, SsdMapRow.INACTIVE, false, "Inactive in SSD (" + u.status + "); not registered, not mapped");
+			} else if (user == null) {
 				set(r, SsdMapRow.NO_USER, false, "ASHA".equals(u.kind)
 						? "User not found (Employee ID " + u.ssdId + "); create it in Sync ASHA first"
 						: "User not found (Employee ID " + u.ssdId + "); create it in Sync ANM / CHO first");
 			} else if (role == null) {
 				set(r, SsdMapRow.NO_ROLE, false, "Select the role for " + u.kind);
+			} else if (u.inactive && here == null) {
+				set(r, SsdMapRow.INACTIVE, false, "Inactive in SSD (" + u.status + "); not mapped");
 			} else if (here != null) {
 				if (supervisor) {
 					addAshas(r, ashasOf, supOf);
@@ -511,6 +520,11 @@ public class SsdMappingService {
 					u.block = clean(a.getBphcName());
 					String sub = clean(a.getHealthSubfacility());
 					u.facility = sub == null || sub.isEmpty() ? clean(a.getHealthFacility()) : sub;
+					if (!SsdAshaSyncService.isActive(a)) {
+						u.inactive = true;
+						String cs = clean(a.getAshaCurrentStatus());
+						u.status = "asha_status " + a.getAshaStatus() + (cs == null || cs.isEmpty() ? "" : ", " + cs);
+					}
 					String v = clean(a.getVillage());
 					if (v != null && !v.isEmpty()) {
 						u.villages.add(v);
@@ -623,17 +637,20 @@ public class SsdMappingService {
 		Map<String, Integer> s = new LinkedHashMap<>();
 		for (String k : new String[] { SsdMapRow.MAPPED, SsdMapRow.READY, SsdMapRow.ADD_ASHAS, SsdMapRow.NO_USER,
 				SsdMapRow.NO_ROLE, SsdMapRow.NO_FACILITY, SsdMapRow.AMBIGUOUS_FACILITY, SsdMapRow.NOT_SUB_CENTRE,
-				SsdMapRow.NO_VILLAGES, SsdMapRow.MAPPED_ELSEWHERE }) {
+				SsdMapRow.NO_VILLAGES, SsdMapRow.MAPPED_ELSEWHERE, SsdMapRow.INACTIVE }) {
 			s.put(k, 0);
 		}
 		int mappable = 0;
+		int empIdUpdate = 0;
 		for (SsdMapRow r : rows) {
 			s.merge(r.getStatus(), 1, Integer::sum);
 			mappable += r.isMappable() ? 1 : 0;
+			empIdUpdate += r.isEmployeeIdUpdatable() ? 1 : 0;
 		}
 		JsonObject summary = new JsonObject();
 		summary.addProperty("total", rows.size());
 		summary.addProperty("mappable", mappable);
+		summary.addProperty("employeeIdUpdate", empIdUpdate);
 		s.forEach(summary::addProperty);
 		o.add("summary", summary);
 		if (counts != null) {
