@@ -78,9 +78,11 @@ public class SsdAshaRow {
 	private String action;
 	private boolean syncable;
 	/**
-	 * EMPLOYEE_ID_MISMATCH rows only: true when the user's Employee ID can be replaced
-	 * with the SSD MCTS id (no other user has that MCTS id). Never done by a normal
-	 * sync; only when the request has replaceEmployeeId = true and lists the MCTS id.
+	 * Already registered user (username = mobile) whose Employee ID is blank
+	 * (UPDATE_EMPLOYEE_ID) or different (EMPLOYEE_ID_MISMATCH) and can be set to
+	 * the SSD MCTS id (no other user has that MCTS id). A different Employee ID is
+	 * never replaced by a normal sync, only when the request has
+	 * replaceEmployeeId = true and lists the MCTS id.
 	 */
 	private boolean employeeIdUpdatable;
 	private String message;

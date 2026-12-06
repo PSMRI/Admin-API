@@ -418,7 +418,8 @@ public class SsdAshaSyncService {
 						r.setMatchStatus(SsdAshaRow.UPDATE_EMPLOYEE_ID);
 						r.setAction(SsdAshaRow.ACTION_UPDATE_EMPLOYEE_ID);
 						r.setSyncable(true);
-						r.setMessage("Username " + phone + " found without Employee ID; sync will add " + id);
+						r.setEmployeeIdUpdatable(true);
+						r.setMessage("Username " + phone + " has no Employee ID; Update Employee ID / sync will add " + id);
 					}
 				} else if (byId != null) {
 					not(r, SsdAshaRow.EMPLOYEE_ID_MISMATCH, "Username " + phone + " has Employee ID " + emp
@@ -453,10 +454,15 @@ public class SsdAshaSyncService {
 		return rows;
 	}
 
-	/** replaceEmployeeId request: only updatable mismatch rows are changed, everything else is skipped. */
+	/**
+	 * replaceEmployeeId request: only rows of already registered users whose Employee ID is
+	 * blank or different (and free) are changed; everything else is skipped.
+	 */
 	private static void markForReplace(SsdAshaRow row) {
 		if (row.isEmployeeIdUpdatable()) {
-			row.setAction(SsdAshaRow.ACTION_REPLACE_EMPLOYEE_ID);
+			// blank Employee ID → fill it; different Employee ID → replace it
+			row.setAction(row.getExistingEmployeeId() == null ? SsdAshaRow.ACTION_UPDATE_EMPLOYEE_ID
+					: SsdAshaRow.ACTION_REPLACE_EMPLOYEE_ID);
 			row.setSyncable(true);
 		} else {
 			row.setSyncable(false);
