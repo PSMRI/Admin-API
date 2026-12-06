@@ -161,7 +161,8 @@ public class SsdAshaSyncService {
 		boolean allPages = !replace && Boolean.TRUE.equals(request.getAllPages());
 		int firstPage = allPages ? 1 : (request.getPage() == null || request.getPage() < 1 ? 1 : request.getPage());
 		Set<String> only = new HashSet<>();
-		if (!allPages && request.getMctsIds() != null) {
+		// mctsIds with allPages: those ASHAs wherever they are in the district (register from SSD Mapping)
+		if (request.getMctsIds() != null) {
 			request.getMctsIds().stream().filter(x -> x != null && !x.isBlank()).forEach(x -> only.add(x.trim()));
 		}
 		Masters masters = loadMasters();
@@ -201,7 +202,8 @@ public class SsdAshaSyncService {
 					SsdAshaRow missing = new SsdAshaRow();
 					missing.setMctsId(id);
 					missing.setSyncResult("SKIPPED");
-					missing.setMessage("MCTS ID " + id + " is not on SSD page " + firstPage);
+					missing.setMessage("MCTS ID " + id + (allPages ? " is not in this SSD district"
+							: " is not on SSD page " + firstPage));
 					processed.add(missing);
 				}
 			}
