@@ -121,10 +121,12 @@ public class SsdAnmSyncService {
 	private final Role_MasterInter roleMaster;
 	private final LocationMasterServiceInter locationMaster;
 	private final TransactionTemplate tx;
+	private final SsdServiceProviderResolver providerResolver;
 
 	public SsdAnmSyncService(SsdAnmClient client, SsdUserLookupRepo userLookup, EmployeeMasterInter employeeMaster,
 			M_DesignationRepo designationRepo, Role_MasterInter roleMaster, LocationMasterServiceInter locationMaster,
-			PlatformTransactionManager transactionManager) {
+			PlatformTransactionManager transactionManager, SsdServiceProviderResolver providerResolver) {
+		this.providerResolver = providerResolver;
 		this.client = client;
 		this.userLookup = userLookup;
 		this.employeeMaster = employeeMaster;
@@ -220,6 +222,7 @@ public class SsdAnmSyncService {
 
 		Masters masters = loadMasters();
 		String actor = createdBy == null || createdBy.isBlank() ? "SSD-Sync" : createdBy;
+		SsdServiceProviderResolver.Resolved provider = providerResolver.resolve(request.getServiceProviderID(), createdBy);
 		List<SsdAnmRow> processed = new ArrayList<>();
 		// classify in batches against the database as it is now (earlier batches are committed)
 		for (int i = 0; i < scope.size(); i += BATCH) {
@@ -232,7 +235,7 @@ public class SsdAnmSyncService {
 				} else if (force) {
 					markForForceCreate(row);
 				}
-				apply(row, batch.get(k), masters, request.getServiceProviderID(), actor);
+				apply(row, batch.get(k), masters, provider, actor);
 				processed.add(row);
 			}
 		}
@@ -283,7 +286,8 @@ public class SsdAnmSyncService {
 		}
 	}
 
-	private void apply(SsdAnmRow row, SsdAnm ssd, Masters m, Integer serviceProviderID, String actor) {
+	private void apply(SsdAnmRow row, SsdAnm ssd, Masters m, SsdServiceProviderResolver.Resolved provider,
+			String actor) {
 		if (!row.isSyncable()) {
 			row.setSyncResult("SKIPPED");
 			return;
@@ -298,10 +302,10 @@ public class SsdAnmSyncService {
 				row.setMessage("Employee ID of username " + row.getExistingUserName()
 						+ (old == null ? " set to " : " changed from " + old + " to ") + row.getEmpId());
 			} else if (SsdAnmRow.ACTION_CREATE.equals(action)) {
-				if (serviceProviderID == null) {
-					throw new SsdSyncException("serviceProviderID is required to create users");
+				if (provider.id == null) {
+					throw new SsdSyncException(provider.error);
 				}
-				Integer id = tx.execute(s -> createUser(row, ssd, m, serviceProviderID, actor));
+				Integer id = tx.execute(s -> createUser(row, ssd, m, provider.id, actor));
 				row.setSyncResult("CREATED");
 				row.setSyncedUserId(id);
 				row.setExistingUserId(id);

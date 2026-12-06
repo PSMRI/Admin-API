@@ -111,10 +111,12 @@ public class SsdAshaSyncService {
 	private final Role_MasterInter roleMaster;
 	private final LocationMasterServiceInter locationMaster;
 	private final TransactionTemplate tx;
+	private final SsdServiceProviderResolver providerResolver;
 
 	public SsdAshaSyncService(SsdAshaClient client, SsdUserLookupRepo userLookup, EmployeeMasterInter employeeMaster,
 			M_DesignationRepo designationRepo, Role_MasterInter roleMaster, LocationMasterServiceInter locationMaster,
-			PlatformTransactionManager transactionManager) {
+			PlatformTransactionManager transactionManager, SsdServiceProviderResolver providerResolver) {
+		this.providerResolver = providerResolver;
 		this.client = client;
 		this.userLookup = userLookup;
 		this.employeeMaster = employeeMaster;
@@ -164,6 +166,7 @@ public class SsdAshaSyncService {
 		}
 		Masters masters = loadMasters();
 		String actor = createdBy == null || createdBy.isBlank() ? "SSD-Sync" : createdBy;
+		SsdServiceProviderResolver.Resolved provider = providerResolver.resolve(request.getServiceProviderID(), createdBy);
 
 		List<SsdAshaRow> processed = new ArrayList<>();
 		SsdAshaPage first = null;
@@ -181,7 +184,7 @@ public class SsdAshaSyncService {
 				if (replace) {
 					markForReplace(row);
 				}
-				apply(row, findSsd(ssd.getData(), row), masters, request.getServiceProviderID(), actor);
+				apply(row, findSsd(ssd.getData(), row), masters, provider, actor);
 				processed.add(row);
 			}
 			int totalPages = ssd.getTotalPages() == null ? page : ssd.getTotalPages();
@@ -222,7 +225,8 @@ public class SsdAshaSyncService {
 	}
 
 	/** Creates or updates one classified row in its own transaction and records the outcome on it. */
-	private void apply(SsdAshaRow row, SsdAsha ssd, Masters masters, Integer serviceProviderID, String actor) {
+	private void apply(SsdAshaRow row, SsdAsha ssd, Masters masters, SsdServiceProviderResolver.Resolved provider,
+			String actor) {
 		if (!row.isSyncable()) {
 			row.setSyncResult("SKIPPED");
 			return;
@@ -241,10 +245,10 @@ public class SsdAshaSyncService {
 				row.setSyncedUserId(id);
 				row.setMessage("Employee ID " + row.getMctsId() + " added to username " + row.getMobile());
 			} else if (SsdAshaRow.ACTION_CREATE.equals(row.getAction())) {
-				if (serviceProviderID == null) {
-					throw new SsdSyncException("serviceProviderID is required to create users");
+				if (provider.id == null) {
+					throw new SsdSyncException(provider.error);
 				}
-				Integer id = tx.execute(s -> createUser(row, ssd, masters, serviceProviderID, actor));
+				Integer id = tx.execute(s -> createUser(row, ssd, masters, provider.id, actor));
 				row.setSyncResult("CREATED");
 				row.setSyncedUserId(id);
 				row.setMessage("User created with username " + row.getMobile());

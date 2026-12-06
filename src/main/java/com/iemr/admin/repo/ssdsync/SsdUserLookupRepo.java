@@ -44,6 +44,9 @@ public interface SsdUserLookupRepo extends CrudRepository<M_User1, Integer> {
 	@Query("SELECT u FROM M_User1 u WHERE u.deleted = false AND u.contactNo IN :contactNos")
 	List<M_User1> findActiveByContactNos(@Param("contactNos") Collection<String> contactNos);
 
+	@Query("SELECT COUNT(s) FROM M_ServiceProvider s WHERE s.serviceProviderID = :id")
+	long countServiceProviders(@Param("id") Integer id);
+
 	/** Users of the given designations whose "first last" name (lower case) is in nameKeys. */
 	@Query("SELECT u FROM M_User1 u WHERE u.deleted = false AND u.designationID IN :designationIds"
 			+ " AND LOWER(CONCAT(COALESCE(u.firstName, ''), ' ', COALESCE(u.lastName, ''))) IN :nameKeys")
