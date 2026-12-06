@@ -21,6 +21,7 @@
 */
 package com.iemr.admin.model.ssdsync;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -44,4 +45,8 @@ public class SsdAnm {
 	private String facilityName;
 	@JsonProperty("status_work")
 	private String statusWork;
+	/** Phone, when the SSD list has it (any of these names). */
+	@JsonProperty("contact_no")
+	@JsonAlias({ "mobile", "mobile_no", "mobile_number", "phone", "phone_no", "contact_number", "contact" })
+	private String contactNo;
 }

@@ -37,6 +37,14 @@ public class SsdAnmRow {
 	public static final String NAME_MATCH = "NAME_MATCH";
 	/** More than one user has this Employee ID. */
 	public static final String DUPLICATE_EMPLOYEE_ID = "DUPLICATE_EMPLOYEE_ID";
+	/** Not in m_User and the SSD list has no phone: cannot be created. */
+	public static final String NO_PHONE = "NO_PHONE";
+	/** Employee ID found on a user whose username is another phone: not synced. */
+	public static final String NEED_PHONE_UPDATE = "NEED_PHONE_UPDATE";
+	/** Phone is another user's contact number: not created. */
+	public static final String CONTACT_IN_USE = "CONTACT_IN_USE";
+	/** Same phone more than once in the SSD data. */
+	public static final String DUPLICATE_PHONE = "DUPLICATE_PHONE";
 	/** SSD designation is not ANM / CHO. */
 	public static final String UNKNOWN_DESIGNATION = "UNKNOWN_DESIGNATION";
 	/** emp_id or name missing in SSD. */
@@ -48,6 +56,8 @@ public class SsdAnmRow {
 	public static final String ACTION_NONE = "NONE";
 
 	private String empId;
+	/** 10-digit phone from SSD (username / contact number), null when SSD has none. */
+	private String mobile;
 	private String name;
 	/** SSD desg_name, e.g. "ANM (RBSK)". */
 	private String ssdDesignation;
