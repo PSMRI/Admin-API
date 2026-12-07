@@ -96,6 +96,23 @@ public class IndentAccess {
 	@Value("${inventory.indent.service-line:Inventory}")
 	private String serviceLine;
 
+	/**
+	 * Service lines (m_servicemaster.ServiceName) whose Item Master the indent item pickers use,
+	 * in order of preference; the first one of the store's state that has items wins.
+	 */
+	@Value("${inventory.indent.item-service-lines:Inventory}")
+	private String itemServiceLines;
+
+	public List<String> getItemServiceLines() {
+		List<String> out = new ArrayList<>();
+		for (String s : (itemServiceLines == null ? "" : itemServiceLines).split(",")) {
+			if (!s.isBlank()) {
+				out.add(s.trim());
+			}
+		}
+		return out;
+	}
+
 	private RoleSet requesterRoles;
 	private RoleSet approverRoles;
 	private RoleSet priceRoles;

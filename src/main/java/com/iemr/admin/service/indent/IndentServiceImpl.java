@@ -208,13 +208,8 @@ public class IndentServiceImpl implements IndentService {
 			String itemClass) {
 		StoreContext ctx = itemStore(userId, usrMappingId, serviceId, fromFacilityId);
 		Boolean isMedical = parseItemClass(itemClass);
-		Integer psm = null;
-		if (ctx.facilityId != null) {
-			Object[] fac = lookup.findFacility(ctx.facilityId);
-			psm = fac != null && fac[4] != null ? IndentLookupDao.toInt(fac[4]) : ctx.providerServiceMapId;
-		}
 		JsonArray arr = new JsonArray();
-		for (Object[] r : lookup.findItemCategories(psm, isMedical)) {
+		for (Object[] r : lookup.findItemCategories(itemPsms(ctx), isMedical)) {
 			long med = r[3] == null ? 0 : ((Number) r[3]).longValue();
 			long nonMed = r[4] == null ? 0 : ((Number) r[4]).longValue();
 			String cls = isMedical != null ? IndentViewBuilder.itemClassOf(isMedical)
@@ -247,11 +242,9 @@ public class IndentServiceImpl implements IndentService {
 			String itemClass, Integer itemCategoryId, String search) {
 		StoreContext store = itemStore(userId, usrMappingId, serviceId, fromFacilityId);
 		Boolean isMedical = parseItemClass(itemClass);
-		Object[] fac = store.facilityId == null ? null : lookup.findFacility(store.facilityId);
-		Integer psm = fac == null ? store.providerServiceMapId : IndentLookupDao.toInt(fac[4]);
-
 		List<JsonObject> list = new ArrayList<>();
-		for (Object[] r : lookup.searchItemsForStore(store.facilityId, psm, isMedical, itemCategoryId, search)) {
+		for (Object[] r : lookup.searchItemsForStore(store.facilityId, itemPsms(store), isMedical, itemCategoryId,
+				search)) {
 			JsonObject o = new JsonObject();
 			int stock = IndentLookupDao.toIntOrZero(r[6]);
 			Integer threshold = IndentLookupDao.toInt(r[7]);
@@ -331,6 +324,28 @@ public class IndentServiceImpl implements IndentService {
 		ctx.facilityId = fromFacilityId;
 		ctx.providerServiceMapId = IndentLookupDao.toInt(f[4]);
 		return ctx;
+	}
+
+	/**
+	 * Service lines whose Item Master the indent pickers use: in the store's state, the first
+	 * service line of inventory.indent.item-service-lines (default Inventory) that has items.
+	 * A store's own service line (e.g. Stop TB) may hold no items. Fallback: the store's
+	 * m_facility.ProviderServiceMapID, else the mapping's. Empty = no filter (no store).
+	 */
+	private List<Integer> itemPsms(StoreContext ctx) {
+		if (ctx.facilityId == null) {
+			return ctx.providerServiceMapId == null ? List.of() : List.of(ctx.providerServiceMapId);
+		}
+		Integer stateId = lookup.findFacilityStateId(ctx.facilityId);
+		for (String line : access.getItemServiceLines()) {
+			List<Integer> psms = lookup.findServiceLinePsms(stateId, line);
+			if (!psms.isEmpty() && lookup.hasItems(psms)) {
+				return psms;
+			}
+		}
+		Object[] fac = lookup.findFacility(ctx.facilityId);
+		Integer psm = fac != null && fac[4] != null ? IndentLookupDao.toInt(fac[4]) : ctx.providerServiceMapId;
+		return psm == null ? List.of() : List.of(psm);
 	}
 
 	private StoreContext lookupStore(Integer userId, Integer usrMappingId) {

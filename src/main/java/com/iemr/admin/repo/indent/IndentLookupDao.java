@@ -169,15 +169,16 @@ public class IndentLookupDao {
 	 * ItemCategoryName, ItemCategoryCode, MedicalItemCount, NonMedicalItemCount].
 	 */
 	@SuppressWarnings("unchecked")
-	public List<Object[]> findItemCategories(Integer providerServiceMapId, Boolean isMedical) {
+	public List<Object[]> findItemCategories(Collection<Integer> providerServiceMapIds, Boolean isMedical) {
 		StringBuilder sql = new StringBuilder("SELECT c.ItemCategoryID, c.ItemCategoryName, c.ItemCategoryCode, "
 				+ "(SELECT COUNT(*) FROM m_item i WHERE i.ItemCategoryID = c.ItemCategoryID "
 				+ "  AND (i.Deleted IS NULL OR i.Deleted = 0) AND i.IsMedical = 1), "
 				+ "(SELECT COUNT(*) FROM m_item i WHERE i.ItemCategoryID = c.ItemCategoryID "
 				+ "  AND (i.Deleted IS NULL OR i.Deleted = 0) AND (i.IsMedical IS NULL OR i.IsMedical = 0)) "
 				+ "FROM m_itemcategory c WHERE (c.Deleted IS NULL OR c.Deleted = 0)");
-		if (providerServiceMapId != null) {
-			sql.append(" AND c.ProviderServiceMapID = :psm");
+		boolean byPsm = providerServiceMapIds != null && !providerServiceMapIds.isEmpty();
+		if (byPsm) {
+			sql.append(" AND c.ProviderServiceMapID IN (:psm)");
 		}
 		if (isMedical != null) {
 			sql.append(isMedical
@@ -188,10 +189,45 @@ public class IndentLookupDao {
 		}
 		sql.append(" ORDER BY c.ItemCategoryName");
 		Query q = em.createNativeQuery(sql.toString());
-		if (providerServiceMapId != null) {
-			q.setParameter("psm", providerServiceMapId);
+		if (byPsm) {
+			q.setParameter("psm", providerServiceMapIds);
 		}
 		return q.getResultList();
+	}
+
+	/**
+	 * ProviderServiceMapIDs of a service line (m_servicemaster.ServiceName, case-insensitive)
+	 * in a state: where the item master of that service line lives.
+	 */
+	@SuppressWarnings("unchecked")
+	public List<Integer> findServiceLinePsms(Integer stateId, String serviceLine) {
+		List<Integer> out = new ArrayList<>();
+		if (stateId == null || serviceLine == null || serviceLine.isBlank()) {
+			return out;
+		}
+		List<Object> rows = em.createNativeQuery("SELECT p.ProviderServiceMapID FROM m_providerservicemapping p "
+				+ "JOIN m_servicemaster s ON s.ServiceID = p.ServiceID "
+				+ "WHERE p.StateID = :st AND LOWER(s.ServiceName) = LOWER(:svc) "
+				+ "AND (p.Deleted IS NULL OR p.Deleted = 0)")
+				.setParameter("st", stateId).setParameter("svc", serviceLine.trim()).getResultList();
+		for (Object o : rows) {
+			out.add(toInt(o));
+		}
+		return out;
+	}
+
+	/** True when any active item exists under these service lines. */
+	public boolean hasItems(Collection<Integer> providerServiceMapIds) {
+		Object n = em.createNativeQuery("SELECT COUNT(*) FROM m_item i WHERE i.ProviderServiceMapID IN (:psm) "
+				+ "AND (i.Deleted IS NULL OR i.Deleted = 0)").setParameter("psm", providerServiceMapIds)
+				.getSingleResult();
+		return n != null && ((Number) n).longValue() > 0;
+	}
+
+	public Integer findFacilityStateId(Integer facilityId) {
+		List<?> rows = em.createNativeQuery("SELECT f.StateID FROM m_facility f WHERE f.FacilityID = :id")
+				.setParameter("id", facilityId).getResultList();
+		return rows.isEmpty() || rows.get(0) == null ? null : toInt(rows.get(0));
 	}
 
 	/**
@@ -387,8 +423,9 @@ public class IndentLookupDao {
 	 * IsMedical, ItemCategoryID, ItemCategoryName, CurrentStock, ThresholdLevel].
 	 */
 	@SuppressWarnings("unchecked")
-	public List<Object[]> searchItemsForStore(Integer facilityId, Integer providerServiceMapId, Boolean isMedical,
-			Integer itemCategoryId, String search) {
+	public List<Object[]> searchItemsForStore(Integer facilityId, Collection<Integer> providerServiceMapIds,
+			Boolean isMedical, Integer itemCategoryId, String search) {
+		boolean byPsm = providerServiceMapIds != null && !providerServiceMapIds.isEmpty();
 		StringBuilder sql = new StringBuilder("SELECT i.ItemID, i.ItemName, i.ItemCode, i.IsMedical, "
 				+ "i.ItemCategoryID, c.ItemCategoryName, "
 				+ "(SELECT COALESCE(SUM(s.QuantityInHand), 0) FROM t_itemstockentry s WHERE s.FacilityID = :f "
@@ -398,8 +435,8 @@ public class IndentLookupDao {
 				+ "  AND m.ItemID = i.ItemID AND (m.Deleted IS NULL OR m.Deleted = 0)) AS ThresholdLevel "
 				+ "FROM m_item i LEFT JOIN m_itemcategory c ON c.ItemCategoryID = i.ItemCategoryID "
 				+ "WHERE (i.Deleted IS NULL OR i.Deleted = 0) AND (i.Discontinued IS NULL OR i.Discontinued = 0)");
-		if (providerServiceMapId != null) {
-			sql.append(" AND i.ProviderServiceMapID = :psm");
+		if (byPsm) {
+			sql.append(" AND i.ProviderServiceMapID IN (:psm)");
 		}
 		if (isMedical != null) {
 			sql.append(" AND i.IsMedical = :med");
@@ -413,8 +450,8 @@ public class IndentLookupDao {
 		sql.append(" ORDER BY i.ItemName LIMIT 500");
 
 		Query q = em.createNativeQuery(sql.toString()).setParameter("f", facilityId);
-		if (providerServiceMapId != null) {
-			q.setParameter("psm", providerServiceMapId);
+		if (byPsm) {
+			q.setParameter("psm", providerServiceMapIds);
 		}
 		if (isMedical != null) {
 			q.setParameter("med", isMedical);
