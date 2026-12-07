@@ -27,6 +27,9 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 
 import com.iemr.admin.data.employeemaster.M_User1;
 import com.iemr.admin.data.employeemaster.M_UserDemographics;
@@ -321,10 +324,11 @@ class EmployeeMasterWriteControllerTest extends EmployeeMasterFixture {
         when(employeeMasterInter.createNewUser(anyList())).thenReturn(new ArrayList<>(List.of(created)));
         when(employeeMasterInter.SaveDemographics(any())).thenReturn(new ArrayList<>());
 
-        String response = controller.createNewUser(
+        ResponseEntity<String> response = controller.createNewUser(
                 "[{\"userName\":\"asha.rao\",\"createdBy\":\"admin\",\"fathersName\":\"Ravi\"}]", request);
 
-        assertSuccessContaining(response, "asha.rao");
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertSuccessContaining(response.getBody(), "asha.rao");
         verify(employeeMasterInter).createUserInCallCentre(created, AUTH_HEADER);
 
         ArgumentCaptor<ArrayList<M_UserDemographics>> captor = ArgumentCaptor.forClass(ArrayList.class);
@@ -334,11 +338,38 @@ class EmployeeMasterWriteControllerTest extends EmployeeMasterFixture {
     }
 
     @Test
-    @DisplayName("createNewUser should answer an error envelope when the store fails")
+    @DisplayName("createNewUser should answer an error envelope with HTTP 500 when the store fails")
     void createNewUser_shouldAnswerErrorEnvelopeOnFailure() throws Exception {
         when(employeeMasterInter.createNewUser(anyList())).thenThrow(new IllegalStateException("no connection"));
 
-        assertGenericFailure(controller.createNewUser("[{\"userName\":\"asha.rao\"}]", request));
+        ResponseEntity<String> response = controller.createNewUser("[{\"userName\":\"asha.rao\"}]", request);
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+        assertGenericFailure(response.getBody());
+    }
+
+    @Test
+    @DisplayName("createNewUser should answer HTTP 400 when the request fails its checks")
+    void createNewUser_shouldAnswer400WhenChecksFail() throws Exception {
+        when(employeeMasterInter.createNewUser(anyList()))
+                .thenThrow(new IllegalArgumentException("WhatsApp number is required"));
+
+        ResponseEntity<String> response = controller.createNewUser("[{\"userName\":\"dr.anil\"}]", request);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertGenericFailure(response.getBody());
+        assertTrue(response.getBody().contains("WhatsApp number is required"));
+    }
+
+    @Test
+    @DisplayName("createNewUser should answer HTTP 400 when the database refuses the values")
+    void createNewUser_shouldAnswer400WhenDatabaseRefusesValues() throws Exception {
+        when(employeeMasterInter.createNewUser(anyList()))
+                .thenThrow(new DataIntegrityViolationException("a foreign key constraint fails"));
+
+        ResponseEntity<String> response = controller.createNewUser("[{\"userName\":\"dr.anil\"}]", request);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
     }
 
     @Test

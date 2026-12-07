@@ -21,6 +21,8 @@
 */
 package com.iemr.admin.to.employeemaster;
 
+import java.util.List;
+
 public class Previleges1097_3 {
 	
 	
@@ -40,6 +42,16 @@ public class Previleges1097_3 {
 	private String nikshayFacilityID;
 	// Stop TB team (van), AMM-2496
 	private Integer vanID;
+	// Clinical Specialist doctor: the camps (vans) the doctor reviews
+	private List<Integer> vanIDs;
+
+	public List<Integer> getVanIDs() {
+		return vanIDs;
+	}
+
+	public void setVanIDs(List<Integer> vanIDs) {
+		this.vanIDs = vanIDs;
+	}
 
 	public Integer getVanID() {
 		return vanID;
