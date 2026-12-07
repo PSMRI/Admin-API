@@ -67,8 +67,8 @@ import com.iemr.admin.service.rolemaster.Role_MasterInter;
 /**
  * Sync ANMs / CHOs from the Assam SSD portal into m_User.
  *
- * <p>The SSD API has no mobile number, so emp_id is both the username and the
- * Employee ID. Designation: every "ANM…" → ssd.anm.designation-anm (ANM),
+ * <p>username = contact number = SSD phone, Employee ID = emp_id. While the SSD list
+ * has no phone, such ANMs / CHOs are only matched (by Employee ID), not created. Designation: every "ANM…" → ssd.anm.designation-anm (ANM),
  * every "Community Health Officer…" → ssd.anm.designation-cho (CHO).
  * Like Bulk Upload / ASHA sync only m_User and m_UserDemographics are written.</p>
  *
@@ -209,7 +209,8 @@ public class SsdAnmSyncService {
 		if ((replace || force) && only.isEmpty()) {
 			throw new SsdSyncException("empIds is required to update Employee IDs or create same-name users");
 		}
-		boolean allPages = !replace && !force && Boolean.TRUE.equals(request.getAllPages());
+		// replace / force need empIds; with allPages they are looked up in the whole district
+		boolean allPages = Boolean.TRUE.equals(request.getAllPages());
 		List<SsdAnm> list = filtered(request.getDistrictName(), request.getDesignation(), false);
 		int l = request.getLimit() == null || request.getLimit() < 1 ? 100 : Math.min(request.getLimit(), MAX_LIMIT);
 		int totalPages = Math.max(1, (list.size() + l - 1) / l);
@@ -309,8 +310,8 @@ public class SsdAnmSyncService {
 				row.setSyncResult("CREATED");
 				row.setSyncedUserId(id);
 				row.setExistingUserId(id);
-				row.setExistingUserName(row.getEmpId());
-				row.setMessage("User created with username " + row.getEmpId());
+				row.setExistingUserName(row.getMobile());
+				row.setMessage("User created with username " + row.getMobile() + ", Employee ID " + row.getEmpId());
 			}
 			row.setInSystem(true);
 			row.setSyncable(false);
@@ -349,8 +350,11 @@ public class SsdAnmSyncService {
 	}
 
 	private Integer createUser(SsdAnmRow row, SsdAnm ssd, Masters m, Integer serviceProviderID, String actor) {
-		if (!userLookup.findActiveByUserNames(List.of(row.getEmpId())).isEmpty()) {
-			throw new SsdSyncException("Username " + row.getEmpId() + " already exists");
+		if (row.getMobile() == null) {
+			throw new SsdSyncException("Phone number not present in SSD list; not created");
+		}
+		if (!userLookup.findActiveByUserNames(List.of(row.getMobile())).isEmpty()) {
+			throw new SsdSyncException("Username " + row.getMobile() + " already exists");
 		}
 		if (!userLookup.findActiveByEmployeeIds(List.of(row.getEmpId())).isEmpty()) {
 			throw new SsdSyncException("Employee ID " + row.getEmpId() + " already exists");
@@ -368,7 +372,9 @@ public class SsdAnmSyncService {
 		u.setGenderID(genderId == null ? null : genderId.shortValue());
 		u.setDesignationID(des.getDesignationID());
 		u.setDesignationName(des.getDesignationName());
-		u.setUserName(row.getEmpId());
+		u.setUserName(row.getMobile());
+		u.setContactNo(row.getMobile());
+		u.setEmergencyContactNo(row.getMobile());
 		u.setEmployeeID(row.getEmpId());
 		u.setPassword(hashPassword(defaultPassword));
 		u.setStatusID(2);
@@ -383,12 +389,14 @@ public class SsdAnmSyncService {
 		M_UserDemographics demo = new M_UserDemographics();
 		demo.setUserID(saved.getUserID());
 		demo.setCountryID(91);
-		String address = clip(join(clean(ssd.getFacilityName()), clean(ssd.getBphcName())), 100);
+		String[] addr = SsdAshaSyncService.splitAddress(join(clean(ssd.getFacilityName()), clean(ssd.getBphcName())));
 		Integer districtId = m.districtId(clean(ssd.getDistrictName()));
-		demo.setAddressLine1(address);
+		demo.setAddressLine1(addr[0]);
+		demo.setAddressLine2(addr[1]);
 		demo.setStateID(m.stateId);
 		demo.setDistrictID(districtId);
-		demo.setPermAddressLine1(address);
+		demo.setPermAddressLine1(addr[0]);
+		demo.setPermAddressLine2(addr[1]);
 		demo.setPermStateID(m.stateId);
 		demo.setPermDistrictID(districtId);
 		demo.setIsPresent(true);
@@ -408,11 +416,18 @@ public class SsdAnmSyncService {
 			return rows;
 		}
 		Set<String> ids = new HashSet<>();
+		Set<String> phones = new HashSet<>();
 		Set<String> nameKeys = new HashSet<>();
+		Map<String, Integer> phoneCount = new HashMap<>();
 		for (SsdAnm a : data) {
 			String id = trim(a.getEmpId());
 			if (id != null) {
 				ids.add(id);
+			}
+			String ph = SsdAshaSyncService.normalizePhone(a.getContactNo());
+			if (ph != null) {
+				phones.add(ph);
+				phoneCount.merge(ph, 1, Integer::sum);
 			}
 			String k = nameKey(a.getEmpName());
 			if (k != null) {
@@ -421,11 +436,15 @@ public class SsdAnmSyncService {
 		}
 		Map<String, List<M_User1>> byEmpId = new HashMap<>();
 		Map<String, M_User1> byUserName = new HashMap<>();
+		Map<String, M_User1> byContact = new HashMap<>();
 		Map<String, List<M_User1>> byName = new HashMap<>();
 		if (!ids.isEmpty()) {
 			userLookup.findActiveByEmployeeIds(ids)
 					.forEach(u -> byEmpId.computeIfAbsent(u.getEmployeeID().trim(), x -> new ArrayList<>()).add(u));
-			userLookup.findActiveByUserNames(ids).forEach(u -> byUserName.put(u.getUserName(), u));
+		}
+		if (!phones.isEmpty()) {
+			userLookup.findActiveByUserNames(phones).forEach(u -> byUserName.put(u.getUserName(), u));
+			userLookup.findActiveByContactNos(phones).forEach(u -> byContact.putIfAbsent(u.getContactNo(), u));
 		}
 		if (!nameKeys.isEmpty()) {
 			Map<Integer, String> desById = Map.of(m.anm.getDesignationID(), "ANM", m.cho.getDesignationID(), "CHO");
@@ -438,8 +457,9 @@ public class SsdAnmSyncService {
 		for (SsdAnm a : data) {
 			SsdAnmRow r = baseRow(a);
 			String id = r.getEmpId();
+			String ph = r.getMobile();
 			List<M_User1> withId = id == null ? List.of() : byEmpId.getOrDefault(id, List.of());
-			M_User1 named = id == null ? null : byUserName.get(id);
+			M_User1 byPhone = ph == null ? null : byUserName.get(ph);
 
 			if (id == null || r.getName() == null || r.getName().isEmpty()) {
 				not(r, SsdAnmRow.INVALID, "emp_id or name is missing in SSD");
@@ -448,25 +468,43 @@ public class SsdAnmSyncService {
 				not(r, SsdAnmRow.DUPLICATE_EMPLOYEE_ID, "Employee ID " + id + " is used by " + withId.size()
 						+ " users: " + withId.stream().map(M_User1::getUserName).collect(Collectors.joining(", ")));
 			} else if (withId.size() == 1) {
-				existing(r, withId.get(0));
-				not(r, SsdAnmRow.IN_SYSTEM, "Already in system (Employee ID matches, username "
-						+ withId.get(0).getUserName() + ")");
-			} else if (named != null) {
-				existing(r, named);
+				M_User1 u = withId.get(0);
+				existing(r, u);
+				if (ph == null) {
+					not(r, SsdAnmRow.IN_SYSTEM, "Already in system (Employee ID matches, username " + u.getUserName()
+							+ "). Phone number not present in SSD list");
+				} else if (ph.equals(u.getUserName())) {
+					not(r, SsdAnmRow.IN_SYSTEM, "Already in system (username and Employee ID match)");
+				} else {
+					not(r, SsdAnmRow.NEED_PHONE_UPDATE, "Need to update phone number: Employee ID " + id
+							+ " belongs to username " + u.getUserName() + ", SSD phone is " + ph
+							+ (byPhone != null ? " (username of " + byPhone.getUserName() + " / "
+									+ nz(trim(byPhone.getEmployeeID())) + ")" : ""));
+				}
+			} else if (byPhone != null) {
+				existing(r, byPhone);
 				r.setMatchStatus(SsdAnmRow.UPDATE_EMPLOYEE_ID);
 				r.setEmployeeIdUpdatable(true);
 				if (r.getExistingEmployeeId() == null) {
 					r.setAction(SsdAnmRow.ACTION_UPDATE_EMPLOYEE_ID);
 					r.setSyncable(true);
-					r.setMessage("Username " + id + " has no Employee ID; sync will add " + id);
+					r.setMessage("Username " + ph + " has no Employee ID; sync will add " + id);
 				} else {
 					r.setAction(SsdAnmRow.ACTION_NONE);
-					r.setMessage("Username " + id + " has Employee ID " + r.getExistingEmployeeId()
+					r.setMessage("Username " + ph + " has Employee ID " + r.getExistingEmployeeId()
 							+ "; use Update Employee ID to change it to " + id);
 				}
 			} else if (r.getDesignation() == null) {
 				not(r, SsdAnmRow.UNKNOWN_DESIGNATION,
 						"SSD designation '" + r.getSsdDesignation() + "' is not ANM / CHO; not created");
+			} else if (ph != null && phoneCount.getOrDefault(ph, 0) > 1) {
+				not(r, SsdAnmRow.DUPLICATE_PHONE, "Phone " + ph + " appears more than once in SSD data");
+			} else if (ph != null && byContact.containsKey(ph)) {
+				M_User1 c = byContact.get(ph);
+				existing(r, c);
+				r.setInSystem(false);
+				not(r, SsdAnmRow.CONTACT_IN_USE,
+						"Phone " + ph + " is the contact number of username " + c.getUserName() + "; not created");
 			} else {
 				String k = nameKey(a.getEmpName());
 				List<M_User1> same = k == null ? List.of() : byName.getOrDefault(r.getDesignation() + "|" + k, List.of());
@@ -475,23 +513,27 @@ public class SsdAnmSyncService {
 					existing(r, u);
 					r.setInSystem(false);
 					not(r, SsdAnmRow.NAME_MATCH, "");
-					r.setCreatableOnRequest(true);
+					r.setCreatableOnRequest(ph != null);
+					String create = ph != null ? ", or create a new user" : "; phone number not present in SSD list, so it cannot be created";
 					if (same.size() == 1 && trim(u.getEmployeeID()) == null) {
 						r.setEmployeeIdUpdatable(true);
 						r.setMessage(r.getDesignation() + " with the same name exists (username " + u.getUserName()
-								+ ", no Employee ID). Link it, or create a new user");
+								+ ", no Employee ID). Link it" + create);
 					} else {
 						r.setMessage(same.size() + " " + r.getDesignation() + "(s) with the same name exist ("
 								+ same.stream().map(x -> x.getUserName()
 										+ (trim(x.getEmployeeID()) == null ? "" : " / " + x.getEmployeeID().trim()))
 										.collect(Collectors.joining(", "))
-								+ "). Check, or create a new user");
+								+ "). Check" + create);
 					}
+				} else if (ph == null) {
+					not(r, SsdAnmRow.NO_PHONE, "Phone number not present in SSD list; not created");
 				} else {
 					r.setMatchStatus(SsdAnmRow.NEW);
 					r.setAction(SsdAnmRow.ACTION_CREATE);
 					r.setSyncable(true);
-					r.setMessage("Not in system; sync will create username " + id + " (" + r.getDesignation() + ")");
+					r.setMessage("Not in system; sync will create username " + ph + " (" + r.getDesignation()
+							+ ", Employee ID " + id + ")");
 				}
 			}
 			rows.add(r);
@@ -518,6 +560,7 @@ public class SsdAnmSyncService {
 	private static SsdAnmRow baseRow(SsdAnm a) {
 		SsdAnmRow r = new SsdAnmRow();
 		r.setEmpId(trim(a.getEmpId()));
+		r.setMobile(SsdAshaSyncService.normalizePhone(a.getContactNo()));
 		r.setName(clean(a.getEmpName()));
 		r.setSsdDesignation(clean(a.getDesgName()));
 		r.setDesignation(mapDesignation(a.getDesgName()));
@@ -756,7 +799,8 @@ public class SsdAnmSyncService {
 	private static JsonObject summary(List<SsdAnmRow> rows) {
 		Map<String, Integer> c = new LinkedHashMap<>();
 		for (String s : new String[] { SsdAnmRow.IN_SYSTEM, SsdAnmRow.UPDATE_EMPLOYEE_ID, SsdAnmRow.NEW,
-				SsdAnmRow.NAME_MATCH, SsdAnmRow.DUPLICATE_EMPLOYEE_ID, SsdAnmRow.UNKNOWN_DESIGNATION,
+				SsdAnmRow.NAME_MATCH, SsdAnmRow.NO_PHONE, SsdAnmRow.NEED_PHONE_UPDATE, SsdAnmRow.CONTACT_IN_USE,
+				SsdAnmRow.DUPLICATE_PHONE, SsdAnmRow.DUPLICATE_EMPLOYEE_ID, SsdAnmRow.UNKNOWN_DESIGNATION,
 				SsdAnmRow.INVALID }) {
 			c.put(s, 0);
 		}
