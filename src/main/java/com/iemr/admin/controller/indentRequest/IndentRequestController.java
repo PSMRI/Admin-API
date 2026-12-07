@@ -92,9 +92,10 @@ public class IndentRequestController {
 	@Operation(summary = "2. Category dropdown (Inventory service line), optional itemClass = Consumables / Medicines")
 	@GetMapping(value = "/itemCategories", headers = "Authorization", produces = "application/json")
 	public String itemCategories(@RequestParam(required = false) Integer usrMappingId,
+			@RequestParam(required = false) Integer serviceID, @RequestParam(required = false) Integer fromFacilityId,
 			@RequestParam(required = false) String itemClass, HttpServletRequest request) {
-		return run("list item categories",
-				() -> indentService.getItemCategories(userId(request), usrMappingId, itemClass));
+		return run("list item categories", () -> indentService.getItemCategories(userId(request), usrMappingId,
+				serviceID, fromFacilityId, itemClass));
 	}
 
 	@Operation(summary = "3. Type of asset dropdown (Asset Category Master, active only)")
@@ -106,10 +107,11 @@ public class IndentRequestController {
 	@Operation(summary = "4. Item dropdown with current stock and threshold of the requesting store")
 	@GetMapping(value = "/items", headers = "Authorization", produces = "application/json")
 	public String items(@RequestParam(required = false) Integer usrMappingId,
+			@RequestParam(required = false) Integer serviceID, @RequestParam(required = false) Integer fromFacilityId,
 			@RequestParam(required = false) String itemClass, @RequestParam(required = false) Integer itemCategoryId,
 			@RequestParam(required = false) String search, HttpServletRequest request) {
-		return run("search indent items",
-				() -> indentService.searchItems(userId(request), usrMappingId, itemClass, itemCategoryId, search));
+		return run("search indent items", () -> indentService.searchItems(userId(request), usrMappingId, serviceID,
+				fromFacilityId, itemClass, itemCategoryId, search));
 	}
 
 	@Operation(summary = "5. Asset dropdown with models and current stock")

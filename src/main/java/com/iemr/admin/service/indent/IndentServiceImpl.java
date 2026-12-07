@@ -204,8 +204,9 @@ public class IndentServiceImpl implements IndentService {
 
 	@Override
 	@Transactional(readOnly = true)
-	public String getItemCategories(Integer userId, Integer usrMappingId, String itemClass) {
-		StoreContext ctx = lookupStore(userId, usrMappingId);
+	public String getItemCategories(Integer userId, Integer usrMappingId, Integer serviceId, Integer fromFacilityId,
+			String itemClass) {
+		StoreContext ctx = itemStore(userId, usrMappingId, serviceId, fromFacilityId);
 		Boolean isMedical = parseItemClass(itemClass);
 		Integer psm = null;
 		if (ctx.facilityId != null) {
@@ -242,9 +243,9 @@ public class IndentServiceImpl implements IndentService {
 
 	@Override
 	@Transactional(readOnly = true)
-	public String searchItems(Integer userId, Integer usrMappingId, String itemClass, Integer itemCategoryId,
-			String search) {
-		StoreContext store = lookupStore(userId, usrMappingId);
+	public String searchItems(Integer userId, Integer usrMappingId, Integer serviceId, Integer fromFacilityId,
+			String itemClass, Integer itemCategoryId, String search) {
+		StoreContext store = itemStore(userId, usrMappingId, serviceId, fromFacilityId);
 		Boolean isMedical = parseItemClass(itemClass);
 		Object[] fac = store.facilityId == null ? null : lookup.findFacility(store.facilityId);
 		Integer psm = fac == null ? store.providerServiceMapId : IndentLookupDao.toInt(fac[4]);
@@ -299,6 +300,39 @@ public class IndentServiceImpl implements IndentService {
 	 * context then has no facility (stock shows 0) and no service filter. A usrMappingId
 	 * that does not belong to the user is still refused.
 	 */
+	/**
+	 * Store whose service line (m_facility.ProviderServiceMapID) and stock the item pickers use.
+	 * Admin screens send fromFacilityId = the adminHierarchy store they raise from; it must be
+	 * one of the caller's hierarchy stores (or their Inventory mapping store).
+	 */
+	private StoreContext itemStore(Integer userId, Integer usrMappingId, Integer serviceId, Integer fromFacilityId) {
+		if (fromFacilityId == null) {
+			return lookupStore(userId, usrMappingId);
+		}
+		boolean own = access.hierarchyStoreIds(userId, serviceId).contains(fromFacilityId);
+		if (!own) {
+			try {
+				own = fromFacilityId.equals(access.resolveViewer(userId, usrMappingId).facilityId);
+			} catch (IndentException e) {
+				if (e.getStatusCode() != IndentException.FORBIDDEN) {
+					throw e;
+				}
+			}
+		}
+		if (!own) {
+			throw IndentException.forbidden("Store " + fromFacilityId + " is not one of your stores");
+		}
+		Object[] f = lookup.findFacility(fromFacilityId);
+		if (f == null) {
+			throw IndentException.badRequest("Store " + fromFacilityId + " is not active");
+		}
+		StoreContext ctx = new StoreContext();
+		ctx.userId = userId;
+		ctx.facilityId = fromFacilityId;
+		ctx.providerServiceMapId = IndentLookupDao.toInt(f[4]);
+		return ctx;
+	}
+
 	private StoreContext lookupStore(Integer userId, Integer usrMappingId) {
 		try {
 			return access.resolveViewer(userId, usrMappingId);

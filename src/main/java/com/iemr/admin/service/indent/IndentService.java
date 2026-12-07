@@ -46,13 +46,15 @@ public interface IndentService {
 	String getMyStores(Integer userId);
 
 	/** 2. Category dropdown: Inventory service line, optionally one item class. */
-	String getItemCategories(Integer userId, Integer usrMappingId, String itemClass);
+	String getItemCategories(Integer userId, Integer usrMappingId, Integer serviceId, Integer fromFacilityId,
+			String itemClass);
 
 	/** 3. Type of asset dropdown. */
 	String getAssetTypes(Integer userId);
 
 	/** 4. Item dropdown with current stock / threshold of the requesting store. */
-	String searchItems(Integer userId, Integer usrMappingId, String itemClass, Integer itemCategoryId, String search);
+	String searchItems(Integer userId, Integer usrMappingId, Integer serviceId, Integer fromFacilityId, String itemClass,
+			Integer itemCategoryId, String search);
 
 	/** 5. Asset dropdown with models and current stock. */
 	String searchAssets(Integer userId, Integer usrMappingId, String assetType, String search);
