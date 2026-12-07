@@ -493,6 +493,69 @@ public class IndentAccess {
 	 * Store IDs the caller may see in the register, or null for "all stores"
 	 * (global role, or caller sits at the top-level store).
 	 */
+	/**
+	 * The caller's admin-hierarchy stores (narrowed by serviceId, and to onlyStore when sent)
+	 * plus every store under them (m_facility.ParentFacilityID tree).
+	 */
+	public Set<Integer> hierarchyScope(Integer userId, Integer serviceId, Integer onlyStore) {
+		Set<Integer> roots = hierarchyStoreIds(userId, serviceId);
+		if (onlyStore != null) {
+			roots.retainAll(Set.of(onlyStore));
+		}
+		Set<Integer> out = new LinkedHashSet<>();
+		for (Integer id : roots) {
+			out.add(id);
+			out.addAll(lookup.findSelfAndDescendantFacilityIds(id));
+		}
+		return out;
+	}
+
+	/** Result of {@link #registerScopeFor}: all = true means every store (global role / top store). */
+	public static class Scope {
+		public boolean all;
+		public List<Integer> storeIds = new ArrayList<>();
+		/** For the PDF title, e.g. "Darrang District Store and below". */
+		public String label;
+	}
+
+	/**
+	 * Register scope (API 20 / 21): the Inventory mapping store and below (or all stores for a
+	 * global role / top store) plus the admin-hierarchy stores and below, narrowed by serviceId.
+	 * 403 only when the caller has neither.
+	 */
+	public Scope registerScopeFor(Integer userId, Integer usrMappingId, Integer serviceId) {
+		Scope s = new Scope();
+		Set<Integer> ids = new LinkedHashSet<>();
+		IndentException mappingError = null;
+		List<String> names = new ArrayList<>();
+		try {
+			StoreContext ctx = resolveViewer(userId, usrMappingId);
+			List<Integer> mapped = registerScope(ctx);
+			if (mapped == null) {
+				s.all = true;
+				s.label = ctx.facilityName == null ? "All stores" : ctx.facilityName + " (all stores)";
+				return s;
+			}
+			ids.addAll(mapped);
+			names.add(ctx.facilityName);
+		} catch (IndentException e) {
+			if (e.getStatusCode() != IndentException.FORBIDDEN) {
+				throw e;
+			}
+			mappingError = e;
+		}
+		Set<Integer> roots = hierarchyStoreIds(userId, serviceId);
+		ids.addAll(hierarchyScope(userId, serviceId, null));
+		names.addAll(lookup.findFacilityNames(roots).values());
+		s.label = String.join(", ", names) + " and below";
+		if (ids.isEmpty()) {
+			throw mappingError != null ? mappingError
+					: IndentException.forbidden("No store is mapped to the logged-in user");
+		}
+		s.storeIds.addAll(ids);
+		return s;
+	}
+
 	public List<Integer> registerScope(StoreContext ctx) {
 		if (ctx.globalViewer || ctx.facilityId == null || ctx.parentFacilityId == null) {
 			return null;

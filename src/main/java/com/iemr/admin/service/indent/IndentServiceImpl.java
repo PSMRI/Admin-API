@@ -1246,6 +1246,13 @@ public class IndentServiceImpl implements IndentService {
 		if (toSide && !Indent.STATUS_DRAFT.equals(indent.getStatus())) {
 			return View.VIEWER;
 		}
+		// register view: an indent of a store under the admin's hierarchy stores (read only)
+		if (!Indent.STATUS_DRAFT.equals(indent.getStatus())) {
+			Set<Integer> scope = access.hierarchyScope(userId, serviceId, fromFacilityId);
+			if (scope.contains(indent.getFromFacilityId()) || scope.contains(indent.getToFacilityId())) {
+				return View.VIEWER;
+			}
+		}
 		throw denied;
 	}
 

@@ -52,7 +52,6 @@ import com.iemr.admin.data.indent.IndentItem;
 import com.iemr.admin.model.indent.IndentListFilter;
 import com.iemr.admin.repo.indent.IndentLookupDao;
 import com.iemr.admin.repo.indent.IndentRegisterDao;
-import com.iemr.admin.service.indent.IndentAccess.StoreContext;
 import com.iemr.admin.service.indent.IndentViewBuilder.View;
 
 @Service
@@ -82,8 +81,7 @@ public class IndentRegisterServiceImpl implements IndentRegisterService {
 	@Transactional(readOnly = true)
 	public String getRegister(Integer userId, IndentListFilter filter) {
 		IndentListFilter f = filter == null ? new IndentListFilter() : filter;
-		StoreContext ctx = access.resolveViewer(userId, f.getUsrMappingId());
-		IndentRegisterDao.Criteria c = criteria(ctx, f);
+		IndentRegisterDao.Criteria c = criteria(access.registerScopeFor(userId, f.getUsrMappingId(), f.getServiceID()), f);
 		int pageNo = f.getPageNo() == null || f.getPageNo() < 1 ? 1 : f.getPageNo();
 		int pageSize = f.getPageSize() == null || f.getPageSize() < 1 ? IndentServiceImpl.DEFAULT_PAGE_SIZE
 				: Math.min(f.getPageSize(), IndentServiceImpl.MAX_PAGE_SIZE);
@@ -142,8 +140,8 @@ public class IndentRegisterServiceImpl implements IndentRegisterService {
 		if (!fmt.equals("xlsx") && !fmt.equals("excel") && !fmt.equals("pdf")) {
 			throw IndentException.badRequest("format must be xlsx or pdf");
 		}
-		StoreContext ctx = access.resolveViewer(userId, f.getUsrMappingId());
-		IndentRegisterDao.Criteria c = criteria(ctx, f);
+		IndentAccess.Scope scope = access.registerScopeFor(userId, f.getUsrMappingId(), f.getServiceID());
+		IndentRegisterDao.Criteria c = criteria(scope, f);
 		long lineCount = listDao.countLines(c);
 		if (lineCount > MAX_EXPORT_LINES) {
 			throw IndentException.badRequest("The export has " + lineCount + " lines; the limit is "
@@ -195,7 +193,7 @@ public class IndentRegisterServiceImpl implements IndentRegisterService {
 				}
 				pdfRows.add(p);
 			}
-			byte[] pdf = SimplePdfWriter.table("Indent Register - " + scopeLabel(ctx) + " - " + stamp + " - "
+			byte[] pdf = SimplePdfWriter.table("Indent Register - " + scope.label + " - " + stamp + " - "
 					+ indents.size() + " indent(s), " + rows.size() + " line(s)", h, widths, pdfRows);
 			return new ExportFile(pdf, "Indent_Register_" + stamp + ".pdf", "application/pdf");
 		}
@@ -207,9 +205,9 @@ public class IndentRegisterServiceImpl implements IndentRegisterService {
 	/* Criteria */
 	/* ================================================================== */
 
-	private IndentRegisterDao.Criteria criteria(StoreContext ctx, IndentListFilter f) {
+	private IndentRegisterDao.Criteria criteria(IndentAccess.Scope scope, IndentListFilter f) {
 		IndentRegisterDao.Criteria c = new IndentRegisterDao.Criteria();
-		c.scope = access.registerScope(ctx);
+		c.scope = scope.all ? null : scope.storeIds;
 		c.includeOwnDrafts = false; // Draft is never returned
 		c.fromFacilityId = f.getFromFacilityId();
 		c.toFacilityId = f.getToFacilityId();
@@ -273,13 +271,6 @@ public class IndentRegisterServiceImpl implements IndentRegisterService {
 
 	private static String num(Integer v) {
 		return v == null ? "" : String.valueOf(v);
-	}
-
-	private static String scopeLabel(StoreContext ctx) {
-		if (ctx.facilityName == null) {
-			return "All stores";
-		}
-		return ctx.facilityName + (ctx.parentFacilityId == null || ctx.globalViewer ? " (all stores)" : " and below");
 	}
 
 	private static byte[] xlsx(String[] headers, List<String[]> rows) {
