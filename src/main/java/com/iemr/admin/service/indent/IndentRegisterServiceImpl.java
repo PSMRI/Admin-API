@@ -214,8 +214,10 @@ public class IndentRegisterServiceImpl implements IndentRegisterService {
 		c.fromFacilityId = f.getFromFacilityId();
 		c.toFacilityId = f.getToFacilityId();
 		if (f.getStateId() != null || f.getDistrictId() != null || f.getBlockId() != null) {
-			// locations outside the caller's scope simply return nothing (scope still applies)
-			c.fromFacilityIn = lookup.findFacilityIdsByLocation(f.getStateId(), f.getDistrictId(), f.getBlockId());
+			// location of the requesting store; indents raised to the caller (ToUserID) are always
+			// kept. Locations outside the caller's scope return nothing (scope still applies)
+			c.locationFromIn = lookup.findFacilityIdsByLocation(f.getStateId(), f.getDistrictId(),
+					f.getBlockId());
 		}
 		c.indentType = IndentServiceImpl.normalizeIndentTypeOrNull(f.getIndentType());
 		c.statuses = IndentServiceImpl.parseStatuses(f.getStatus(), IndentServiceImpl.NON_DRAFT_STATUSES);

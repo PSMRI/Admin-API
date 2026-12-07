@@ -70,6 +70,11 @@ public class IndentRegisterDao {
 		public Integer toFacilityId;
 		/** Requesting store must be one of these (location filter); empty list = no match. */
 		public Collection<Integer> fromFacilityIn;
+		/**
+		 * Register location filter on the requesting store; indents raised to orToUserId are
+		 * always kept (they are the caller's own, whatever the location). Empty = only those.
+		 */
+		public Collection<Integer> locationFromIn;
 		public String indentType;
 		public Collection<String> statuses;
 		public Date dateFrom;
@@ -213,6 +218,18 @@ public class IndentRegisterDao {
 		if (c.toFacilityId != null) {
 			w.append(" AND i.toFacilityId = :to");
 			p.put("to", c.toFacilityId);
+		}
+		if (c.locationFromIn != null) {
+			String toMe = c.orToUserId == null ? null : "i.toUserId = :me";
+			if (toMe != null) {
+				p.put("me", c.orToUserId);
+			}
+			if (c.locationFromIn.isEmpty()) {
+				w.append(toMe == null ? " AND 1 = 0" : " AND " + toMe);
+			} else {
+				w.append(" AND (i.fromFacilityId IN :locIn" + (toMe == null ? "" : " OR " + toMe) + ")");
+				p.put("locIn", c.locationFromIn);
+			}
 		}
 		if (c.fromFacilityIn != null) {
 			if (c.fromFacilityIn.isEmpty()) {
