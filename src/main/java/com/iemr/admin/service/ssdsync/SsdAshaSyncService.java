@@ -660,6 +660,17 @@ public class SsdAshaSyncService {
 		if (raw == null) {
 			return null;
 		}
+		// "9707483138/9435012345": the first valid number
+		String[] parts = raw.split("[/,;|]");
+		if (parts.length > 1) {
+			for (String p : parts) {
+				String n = normalizePhone(p);
+				if (n != null) {
+					return n;
+				}
+			}
+			return null;
+		}
 		String digits = raw.replaceAll("[^0-9]", "");
 		if (digits.length() == 12 && digits.startsWith("91")) {
 			digits = digits.substring(2);

@@ -184,7 +184,7 @@ public class SsdAnmSyncService {
 		int p = page == null || page < 1 ? 1 : Math.min(page, totalPages);
 		List<SsdAnm> slice = list.subList(Math.min((p - 1) * l, list.size()), Math.min(p * l, list.size()));
 		Masters m = loadMasters();
-		List<SsdAnmRow> rows = classify(slice, m);
+		List<SsdAnmRow> rows = classify(slice, m, districtPhoneCounts(districtName));
 
 		JsonObject out = pageInfo(districtName, designation, list.size(), p, l, totalPages);
 		out.add("summary", summary(rows));
@@ -225,10 +225,11 @@ public class SsdAnmSyncService {
 		String actor = createdBy == null || createdBy.isBlank() ? "SSD-Sync" : createdBy;
 		SsdServiceProviderResolver.Resolved provider = providerResolver.resolve(request.getServiceProviderID(), createdBy);
 		List<SsdAnmRow> processed = new ArrayList<>();
+		Map<String, Integer> districtPhones = districtPhoneCounts(request.getDistrictName());
 		// classify in batches against the database as it is now (earlier batches are committed)
 		for (int i = 0; i < scope.size(); i += BATCH) {
 			List<SsdAnm> batch = scope.subList(i, Math.min(i + BATCH, scope.size()));
-			List<SsdAnmRow> rows = classify(batch, masters);
+			List<SsdAnmRow> rows = classify(batch, masters, districtPhones);
 			for (int k = 0; k < rows.size(); k++) {
 				SsdAnmRow row = rows.get(k);
 				if (replace) {
@@ -411,6 +412,22 @@ public class SsdAnmSyncService {
 	/* ================================================================== */
 
 	List<SsdAnmRow> classify(List<SsdAnm> data, Masters m) {
+		return classify(data, m, null);
+	}
+
+	/** Phone counts over a whole district, so a phone shared across pages is caught too. */
+	private Map<String, Integer> districtPhoneCounts(String districtName) {
+		Map<String, Integer> counts = new HashMap<>();
+		for (SsdAnm a : filtered(districtName, null, false)) {
+			String ph = SsdAshaSyncService.normalizePhone(a.getContactNo());
+			if (ph != null) {
+				counts.merge(ph, 1, Integer::sum);
+			}
+		}
+		return counts;
+	}
+
+	List<SsdAnmRow> classify(List<SsdAnm> data, Masters m, Map<String, Integer> districtPhones) {
 		List<SsdAnmRow> rows = new ArrayList<>();
 		if (data == null || data.isEmpty()) {
 			return rows;
@@ -497,8 +514,10 @@ public class SsdAnmSyncService {
 			} else if (r.getDesignation() == null) {
 				not(r, SsdAnmRow.UNKNOWN_DESIGNATION,
 						"SSD designation '" + r.getSsdDesignation() + "' is not ANM / CHO; not created");
-			} else if (ph != null && phoneCount.getOrDefault(ph, 0) > 1) {
-				not(r, SsdAnmRow.DUPLICATE_PHONE, "Phone " + ph + " appears more than once in SSD data");
+			} else if (ph != null && (districtPhones != null ? districtPhones : phoneCount).getOrDefault(ph, 0) > 1) {
+				not(r, SsdAnmRow.DUPLICATE_PHONE, "Phone " + ph + " belongs to "
+						+ (districtPhones != null ? districtPhones : phoneCount).get(ph)
+						+ " ANMs / CHOs in SSD; fix it in SSD first");
 			} else if (ph != null && byContact.containsKey(ph)) {
 				M_User1 c = byContact.get(ph);
 				existing(r, c);
@@ -527,7 +546,9 @@ public class SsdAnmSyncService {
 								+ "). Check" + create);
 					}
 				} else if (ph == null) {
-					not(r, SsdAnmRow.NO_PHONE, "Phone number not present in SSD list; not created");
+					not(r, SsdAnmRow.NO_PHONE, r.getSsdPhone() == null || r.getSsdPhone().isEmpty()
+							? "Phone number not present in SSD list; not created"
+							: "Phone '" + r.getSsdPhone() + "' in SSD list is not a valid mobile number; not created");
 				} else {
 					r.setMatchStatus(SsdAnmRow.NEW);
 					r.setAction(SsdAnmRow.ACTION_CREATE);
@@ -561,6 +582,7 @@ public class SsdAnmSyncService {
 		SsdAnmRow r = new SsdAnmRow();
 		r.setEmpId(trim(a.getEmpId()));
 		r.setMobile(SsdAshaSyncService.normalizePhone(a.getContactNo()));
+		r.setSsdPhone(clean(a.getContactNo()));
 		r.setName(clean(a.getEmpName()));
 		r.setSsdDesignation(clean(a.getDesgName()));
 		r.setDesignation(mapDesignation(a.getDesgName()));

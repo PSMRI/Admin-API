@@ -45,8 +45,8 @@ public class SsdAnm {
 	private String facilityName;
 	@JsonProperty("status_work")
 	private String statusWork;
-	/** Phone, when the SSD list has it (any of these names). */
-	@JsonProperty("contact_no")
-	@JsonAlias({ "mobile", "mobile_no", "mobile_number", "phone", "phone_no", "contact_number", "contact" })
+	/** Phone: SSD sends mobile_number (other names accepted too). */
+	@JsonProperty("mobile_number")
+	@JsonAlias({ "contact_no", "mobile", "mobile_no", "phone", "phone_no", "contact_number", "contact" })
 	private String contactNo;
 }
