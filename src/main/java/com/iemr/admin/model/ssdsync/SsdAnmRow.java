@@ -58,6 +58,8 @@ public class SsdAnmRow {
 	private String empId;
 	/** 10-digit phone from SSD (username / contact number), null when SSD has none. */
 	private String mobile;
+	/** Phone exactly as in SSD (shown when it is not a valid mobile). */
+	private String ssdPhone;
 	private String name;
 	/** SSD desg_name, e.g. "ANM (RBSK)". */
 	private String ssdDesignation;
