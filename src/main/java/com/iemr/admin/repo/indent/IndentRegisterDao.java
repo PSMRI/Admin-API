@@ -59,6 +59,8 @@ public class IndentRegisterDao {
 	public static class Criteria {
 		/** Visible stores (From or To); null = all. */
 		public Collection<Integer> scope;
+		/** With scope: indents raised to this user (ToUserID) are visible too. */
+		public Integer orToUserId;
 		/** Drafts: true = only Drafts of draftOwner are visible; false = never. */
 		public boolean includeOwnDrafts;
 		public Integer draftOwner;
@@ -187,8 +189,16 @@ public class IndentRegisterDao {
 	private String where(Criteria c, Map<String, Object> p, boolean withStatusFilter) {
 		StringBuilder w = new StringBuilder(" WHERE i.deleted = false");
 		if (c.scope != null) {
-			w.append(" AND (i.fromFacilityId IN :scope OR i.toFacilityId IN :scope)");
-			p.put("scope", c.scope);
+			String toMe = c.orToUserId == null ? "" : " OR i.toUserId = :me";
+			if (c.orToUserId != null) {
+				p.put("me", c.orToUserId);
+			}
+			if (c.scope.isEmpty()) {
+				w.append(c.orToUserId == null ? " AND 1 = 0" : " AND (i.toUserId = :me)");
+			} else {
+				w.append(" AND (i.fromFacilityId IN :scope OR i.toFacilityId IN :scope" + toMe + ")");
+				p.put("scope", c.scope);
+			}
 		}
 		if (c.includeOwnDrafts && c.draftOwner != null) {
 			w.append(" AND (i.status <> 'Draft' OR i.fromFacilityId = :own)");

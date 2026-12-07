@@ -82,6 +82,7 @@ public class IndentRegisterServiceImpl implements IndentRegisterService {
 	public String getRegister(Integer userId, IndentListFilter filter) {
 		IndentListFilter f = filter == null ? new IndentListFilter() : filter;
 		IndentRegisterDao.Criteria c = criteria(access.registerScopeFor(userId, f.getUsrMappingId(), f.getServiceID()), f);
+		c.orToUserId = userId;
 		int pageNo = f.getPageNo() == null || f.getPageNo() < 1 ? 1 : f.getPageNo();
 		int pageSize = f.getPageSize() == null || f.getPageSize() < 1 ? IndentServiceImpl.DEFAULT_PAGE_SIZE
 				: Math.min(f.getPageSize(), IndentServiceImpl.MAX_PAGE_SIZE);
@@ -142,6 +143,7 @@ public class IndentRegisterServiceImpl implements IndentRegisterService {
 		}
 		IndentAccess.Scope scope = access.registerScopeFor(userId, f.getUsrMappingId(), f.getServiceID());
 		IndentRegisterDao.Criteria c = criteria(scope, f);
+		c.orToUserId = userId;
 		long lineCount = listDao.countLines(c);
 		if (lineCount > MAX_EXPORT_LINES) {
 			throw IndentException.badRequest("The export has " + lineCount + " lines; the limit is "

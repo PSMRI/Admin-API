@@ -521,7 +521,8 @@ public class IndentAccess {
 	/**
 	 * Register scope (API 20 / 21): the Inventory mapping store and below (or all stores for a
 	 * global role / top store) plus the admin-hierarchy stores and below, narrowed by serviceId.
-	 * 403 only when the caller has neither.
+	 * The register also shows indents raised to the caller (ToUserID), so a caller with no
+	 * store gets an empty scope (only those indents) instead of 403.
 	 */
 	public Scope registerScopeFor(Integer userId, Integer usrMappingId, Integer serviceId) {
 		Scope s = new Scope();
@@ -547,10 +548,11 @@ public class IndentAccess {
 		Set<Integer> roots = hierarchyStoreIds(userId, serviceId);
 		ids.addAll(hierarchyScope(userId, serviceId, null));
 		names.addAll(lookup.findFacilityNames(roots).values());
-		s.label = String.join(", ", names) + " and below";
-		if (ids.isEmpty()) {
-			throw mappingError != null ? mappingError
-					: IndentException.forbidden("No store is mapped to the logged-in user");
+		names.removeIf(java.util.Objects::isNull);
+		s.label = names.isEmpty() ? "Indents raised to you" : String.join(", ", names) + " and below";
+		if (ids.isEmpty() && mappingError != null) {
+			LOG.debug("Register: no store for user " + userId + " (" + mappingError.getMessage()
+					+ "); showing indents raised to them only");
 		}
 		s.storeIds.addAll(ids);
 		return s;
