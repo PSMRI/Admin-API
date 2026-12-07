@@ -33,6 +33,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -545,12 +546,11 @@ public class IndentServiceImpl implements IndentService {
 	@Transactional(readOnly = true)
 	public String getRaised(Integer userId, IndentListFilter filter) {
 		IndentListFilter f = filter == null ? new IndentListFilter() : filter;
-		StoreContext store = access.resolveStore(userId, f.getUsrMappingId());
-		access.requireRequester(store, "view raised indents");
 		IndentRegisterDao.Criteria c = new IndentRegisterDao.Criteria();
-		c.fromFacilityId = store.facilityId;
+		// every store the caller raises from: the mapping store and the admin hierarchy stores
+		c.fromFacilityIn = new ArrayList<>(raisingStores(userId, f));
 		c.includeOwnDrafts = true;
-		c.draftOwner = store.facilityId;
+		c.draftsOfFromStores = true;
 		c.indentType = normalizeIndentTypeOrNull(f.getIndentType());
 		c.statuses = parseStatuses(f.getStatus(), ALL_STATUSES);
 		c.dateFrom = parseDate(f.getFromDate(), "fromDate");
@@ -558,6 +558,39 @@ public class IndentServiceImpl implements IndentService {
 		checkRange(c.dateFrom, c.dateTo);
 		c.search = f.getSearch();
 		return pagedRows(c, IndentRegisterDao.Sort.NEWEST, f, View.REQUESTER).toString();
+	}
+
+	/**
+	 * Stores whose raised indents the caller sees: the store of the Inventory / Provider
+	 * Admin mapping (requester roles) plus the caller's stores in the admin hierarchy, where
+	 * admins raise indents from (POST /indent/save with fromFacilityId). fromFacilityId
+	 * narrows it to one of them.
+	 */
+	private Set<Integer> raisingStores(Integer userId, IndentListFilter f) {
+		Set<Integer> stores = new LinkedHashSet<>();
+		IndentException mappingError = null;
+		try {
+			StoreContext store = access.resolveStore(userId, f.getUsrMappingId());
+			access.requireRequester(store, "view raised indents");
+			stores.add(store.facilityId);
+		} catch (IndentException e) {
+			if (e.getStatusCode() == IndentException.UNAUTHORIZED) {
+				throw e;
+			}
+			mappingError = e;
+		}
+		stores.addAll(access.hierarchyStoreIds(userId, f.getServiceID()));
+		if (f.getFromFacilityId() != null) {
+			if (!stores.contains(f.getFromFacilityId())) {
+				throw IndentException.forbidden("Store " + f.getFromFacilityId() + " is not one of your stores");
+			}
+			return new LinkedHashSet<>(List.of(f.getFromFacilityId()));
+		}
+		if (stores.isEmpty()) {
+			throw mappingError != null ? mappingError
+					: IndentException.forbidden("No store is mapped to the logged-in user");
+		}
+		return stores;
 	}
 
 	@Override

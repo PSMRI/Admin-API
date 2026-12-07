@@ -62,6 +62,8 @@ public class IndentRegisterDao {
 		/** Drafts: true = only Drafts of draftOwner are visible; false = never. */
 		public boolean includeOwnDrafts;
 		public Integer draftOwner;
+		/** raised: fromFacilityIn holds only the caller's own stores, so their Drafts are visible. */
+		public boolean draftsOfFromStores;
 		public Integer fromFacilityId;
 		public Integer toFacilityId;
 		/** Requesting store must be one of these (location filter); empty list = no match. */
@@ -191,7 +193,7 @@ public class IndentRegisterDao {
 		if (c.includeOwnDrafts && c.draftOwner != null) {
 			w.append(" AND (i.status <> 'Draft' OR i.fromFacilityId = :own)");
 			p.put("own", c.draftOwner);
-		} else {
+		} else if (!(c.draftsOfFromStores && c.fromFacilityIn != null)) {
 			w.append(" AND i.status <> 'Draft'");
 		}
 		if (c.fromFacilityId != null) {

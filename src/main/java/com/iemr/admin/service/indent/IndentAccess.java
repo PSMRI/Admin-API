@@ -183,6 +183,27 @@ public class IndentAccess {
 		return ctx;
 	}
 
+	/**
+	 * Store IDs of the user in GET /indent/adminHierarchy (the stores an admin may raise
+	 * indents from). Empty when the user has no admin hierarchy.
+	 */
+	@SuppressWarnings("unchecked")
+	public Set<Integer> hierarchyStoreIds(Integer userId, Integer serviceId) {
+		Set<Integer> out = new LinkedHashSet<>();
+		try {
+			Map<String, Object> h = hierarchy.getIndentHierarchy(userId, serviceId);
+			for (Map<String, Object> s : (List<Map<String, Object>>) h.getOrDefault("stores", new ArrayList<>())) {
+				Object id = s.get("facilityID");
+				if (id instanceof Number) {
+					out.add(((Number) id).intValue());
+				}
+			}
+		} catch (RuntimeException e) {
+			LOG.debug("No admin hierarchy stores for user " + userId + ": " + e.getMessage());
+		}
+		return out;
+	}
+
 	@PostConstruct
 	void init() {
 		requesterRoles = new RoleSet(requesterRoleIds, requesterRoleNames);

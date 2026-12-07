@@ -40,7 +40,10 @@ public class IndentListFilter {
 	private String toDate;
 	/** Part of the indent number. */
 	private String search;
+	/** raised: one of the caller's own stores (mapping store or admin hierarchy store). */
 	private Integer fromFacilityId;
+	/** raised: service of the admin's mapping (narrows the admin hierarchy). Optional. */
+	private Integer serviceID;
 	private Integer toFacilityId;
 	/** Register: location of the requesting store. */
 	private Integer stateId;
