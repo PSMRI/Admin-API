@@ -132,6 +132,28 @@ public class ClinicalSpecialistCampService {
 		logger.info("Clinical Specialist {} unlinked from all camps (role removed) by {}", mapping.getUserID(), by);
 	}
 
+	/**
+	 * When an active role row changes from Clinical Specialist to another role, the doctor is
+	 * unlinked from all camps. A change to another line's Clinical Specialist role keeps them.
+	 */
+	@Transactional(rollbackFor = Exception.class)
+	public void unlinkCampsIfRoleChanged(Integer userID, Integer roleBeforeEdit, Integer roleAfterEdit, String by) {
+		// 1. Role not changed, or it was not Clinical Specialist before: nothing to do
+		if (userID == null || roleBeforeEdit == null || roleBeforeEdit.equals(roleAfterEdit)
+				|| campRepo.countClinicalSpecialistRole(roleBeforeEdit) == 0) {
+			return;
+		}
+		// 2. Still a Clinical Specialist after the edit: camps stay
+		if (roleAfterEdit != null && campRepo.countClinicalSpecialistRole(roleAfterEdit) > 0) {
+			return;
+		}
+		// 3. No longer a Clinical Specialist: unlink every camp
+		for (ClinicalSpecialistCampMapping linked : campRepo.findByUserIDAndDeletedFalse(userID)) {
+			unlink(linked, by);
+		}
+		logger.info("Clinical Specialist {} unlinked from all camps (role changed) by {}", userID, by);
+	}
+
 	/** [{vanID, vanName}] of the camps the doctor is linked to. */
 	public List<Map<String, Object>> campsOfDoctor(Integer userID) {
 		List<Map<String, Object>> camps = new ArrayList<>();

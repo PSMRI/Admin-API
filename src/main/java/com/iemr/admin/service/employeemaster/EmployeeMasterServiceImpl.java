@@ -1129,10 +1129,13 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 			}
 		}
 
+		// Clinical Specialist doctor: the role of this row before the edit (camps are unlinked if it changes)
+		Integer roleBeforeEdit = null;
 		// CASCADE: fetch old USR row and soft-delete stale asha_supervisor_mapping rows
 		if (usrRole.getuSRMappingID() != null) {
 			M_UserServiceRoleMapping2 oldUSR = employeeMasterRepo.findById(usrRole.getuSRMappingID()).orElse(null);
 			if (oldUSR != null) {
+				roleBeforeEdit = oldUSR.getRoleID();
 				Integer userID = oldUSR.getUserID();
 				// Fix 1 & 11: Role changed → cascade soft-delete all mappings for this user
 				if (oldUSR.getRoleID() != null && !oldUSR.getRoleID().equals(usrRole.getRoleID())) {
@@ -1207,6 +1210,8 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 		// Clinical Specialist doctor: save the camps sent with the role, or unlink them all when the role is removed
 		String by = usrRole.getModifiedBy() != null ? usrRole.getModifiedBy() : "Admin";
 		if (activeRow) {
+			clinicalSpecialistCampService.unlinkCampsIfRoleChanged(usrRole.getUserID(), roleBeforeEdit,
+					usrRole.getRoleID(), by);
 			clinicalSpecialistCampService.saveCamps(usrRole, by);
 		} else {
 			clinicalSpecialistCampService.unlinkCampsOfRemovedRole(usrRole, by);

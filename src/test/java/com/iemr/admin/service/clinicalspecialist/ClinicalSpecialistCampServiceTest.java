@@ -178,6 +178,31 @@ class ClinicalSpecialistCampServiceTest {
 	}
 
 	@Test
+	void changingTheRoleAwayFromClinicalSpecialistUnlinksAllCamps() {
+		ClinicalSpecialistCampMapping linked = camp(409, false);
+		when(campRepo.findByUserIDAndDeletedFalse(2526)).thenReturn(List.of(linked));
+
+		campService.unlinkCampsIfRoleChanged(2526, ROLE_ID, 5, "HWCTMAdmin");
+
+		assertTrue(linked.getDeleted());
+		assertEquals("HWCTMAdmin", linked.getModifiedBy());
+	}
+
+	@Test
+	void keepingTheClinicalSpecialistRoleKeepsCamps() {
+		campService.unlinkCampsIfRoleChanged(2526, ROLE_ID, ROLE_ID, "HWCTMAdmin");
+
+		verify(campRepo, never()).findByUserIDAndDeletedFalse(any());
+	}
+
+	@Test
+	void changingAnotherRoleKeepsCamps() {
+		campService.unlinkCampsIfRoleChanged(2526, 5, 6, "HWCTMAdmin");
+
+		verify(campRepo, never()).findByUserIDAndDeletedFalse(any());
+	}
+
+	@Test
 	void campsOfDoctorsAreGroupedByDoctor() {
 		List<Object[]> rows = new ArrayList<>();
 		rows.add(new Object[] { 2526, 409, "Bagidora Van2" });

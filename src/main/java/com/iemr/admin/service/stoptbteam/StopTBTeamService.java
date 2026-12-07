@@ -26,7 +26,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -50,22 +49,13 @@ public class StopTBTeamService {
 	@Value("${stoptb.team.van-service:MMU}")
 	private String vanService;
 
-	/**
-	 * The state's team vans, for the Team dropdown. With Nikshay TUs, only the
-	 * vans that users mapped to any of those TUs are in (a van has no TU of its own).
-	 */
-	public List<Map<String, Object>> stateTeams(Integer stateID, Integer serviceProviderID, List<Integer> tuIDs) {
+	/** The state's team vans, for the Team dropdown. */
+	public List<Map<String, Object>> stateTeams(Integer stateID, Integer serviceProviderID) {
 		if (stateID == null || serviceProviderID == null) {
 			throw new IllegalArgumentException("State and service provider are required");
 		}
-		List<Integer> tus = tuIDs == null ? null
-				: tuIDs.stream().filter(Objects::nonNull).distinct().collect(Collectors.toList());
-		return toTeams(teamRepository.stateVans(vanService, stateID, serviceProviderID, tus));
-	}
-
-	private static List<Map<String, Object>> toTeams(List<Object[]> rows) {
 		List<Map<String, Object>> teams = new ArrayList<>();
-		for (Object[] row : rows) {
+		for (Object[] row : teamRepository.stateVans(vanService, stateID, serviceProviderID)) {
 			Map<String, Object> team = new LinkedHashMap<>();
 			team.put("vanID", toInt(row[0]));
 			team.put("vanName", row[1]);

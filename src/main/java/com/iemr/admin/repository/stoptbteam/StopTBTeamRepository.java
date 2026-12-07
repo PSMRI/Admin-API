@@ -52,24 +52,8 @@ public class StopTBTeamRepository {
 					+ " LEFT JOIN m_parkingplace pp ON pp.ParkingPlaceID = v.ParkingPlaceID"
 					+ " WHERE s.ServiceName = :vanService AND p.StateID = :stateID"
 					+ " AND p.ServiceProviderID = :serviceProviderID"
-					+ " AND " + notDeleted("p.Deleted") + " AND " + notDeleted("v.Deleted");
-
-	// Optional TU filter: a van has no TU of its own, so keep the vans that an
-	// active Stop TB user mapped to any of the TUs is in. NikshayTUID is a
-	// comma-joined list of TU IDs, hence one FIND_IN_SET per requested TU.
-	private static String tuFilter(int tuCount) {
-		StringBuilder anyTU = new StringBuilder();
-		for (int i = 0; i < tuCount; i++) {
-			anyTU.append(i == 0 ? "" : " OR ").append("FIND_IN_SET(:tu").append(i)
-					.append(", REPLACE(m.NikshayTUID, ' ', '')) > 0");
-		}
-		return " AND EXISTS (SELECT 1 FROM m_userservicerolemapping m"
-				+ " WHERE m.VanID = v.VanID AND (" + anyTU + ")"
-				+ " AND m.ProviderServiceMapID IN (" + STOPTB_SERVICE_LINES + ")"
-				+ " AND " + notDeleted("m.Deleted") + ")";
-	}
-
-	private static final String STATE_VANS_ORDER = " ORDER BY v.VanName, v.VanID";
+					+ " AND " + notDeleted("p.Deleted") + " AND " + notDeleted("v.Deleted")
+					+ " ORDER BY v.VanName, v.VanID";
 
 	private static final String SELECT_VAN =
 			"SELECT v.VanID, p.StateID, p.ServiceProviderID FROM m_van v"
@@ -107,23 +91,12 @@ public class StopTBTeamRepository {
 	@PersistenceContext
 	private EntityManager entityManager;
 
-	/**
-	 * {VanID, VanName, VehicalNo, ParkingPlaceID, ParkingPlaceName} of the state's
-	 * team vans; when TU IDs are given, only those with users mapped to any of them.
-	 */
+	/** {VanID, VanName, VehicalNo, ParkingPlaceID, ParkingPlaceName} of the state's team vans. */
 	@SuppressWarnings("unchecked")
-	public List<Object[]> stateVans(String vanService, Integer stateID, Integer serviceProviderID, List<Integer> tuIDs) {
-		boolean byTU = tuIDs != null && !tuIDs.isEmpty();
-		Query query = entityManager
-				.createNativeQuery(SELECT_STATE_VANS + (byTU ? tuFilter(tuIDs.size()) : "") + STATE_VANS_ORDER)
-				.setParameter("vanService", vanService).setParameter("stateID", stateID)
-				.setParameter("serviceProviderID", serviceProviderID);
-		if (byTU) {
-			for (int i = 0; i < tuIDs.size(); i++) {
-				query.setParameter("tu" + i, String.valueOf(tuIDs.get(i)));
-			}
-		}
-		return query.getResultList();
+	public List<Object[]> stateVans(String vanService, Integer stateID, Integer serviceProviderID) {
+		return entityManager.createNativeQuery(SELECT_STATE_VANS).setParameter("vanService", vanService)
+				.setParameter("stateID", stateID).setParameter("serviceProviderID", serviceProviderID)
+				.getResultList();
 	}
 
 	/** {VanID, StateID, ServiceProviderID} of an active team van, or null. */

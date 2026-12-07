@@ -21,8 +21,6 @@
 */
 package com.iemr.admin.controller.stoptbteam;
 
-import java.util.List;
-
 import javax.ws.rs.core.MediaType;
 
 import org.slf4j.Logger;
@@ -48,15 +46,13 @@ public class StopTBTeamController {
 	@Autowired
 	private StopTBTeamService teamService;
 
-	@Operation(summary = "Stop TB teams (MMU vans) of a state, optionally only those with users mapped to any of the given Nikshay TUs")
+	@Operation(summary = "Stop TB teams (MMU vans) of a state")
 	@GetMapping(value = "/vans", produces = MediaType.APPLICATION_JSON)
 	public String getStateTeams(@RequestParam("stateID") Integer stateID,
-			@RequestParam("serviceProviderID") Integer serviceProviderID,
-			@RequestParam(value = "tuID", required = false) List<Integer> tuIDs) {
+			@RequestParam("serviceProviderID") Integer serviceProviderID) {
 		OutputResponse response = new OutputResponse();
 		try {
-			response.setResponse(OutputMapper.gsonWithoutExpose()
-					.toJson(teamService.stateTeams(stateID, serviceProviderID, tuIDs)));
+			response.setResponse(OutputMapper.gsonWithoutExpose().toJson(teamService.stateTeams(stateID, serviceProviderID)));
 		} catch (Exception e) {
 			logger.error("Stop TB teams for state {} failed", stateID, e);
 			response.setError(e);

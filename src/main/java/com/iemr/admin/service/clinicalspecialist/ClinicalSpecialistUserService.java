@@ -73,14 +73,19 @@ public class ClinicalSpecialistUserService {
 	}
 
 	/**
-	 * For /editUserDetails, before the saved user is changed: when the request is for a doctor, checks
-	 * the details and copies the doctor fields onto the saved user. Other requests leave the doctor
-	 * fields as they are.
+	 * For /editUserDetails, before the saved user is changed. When the user is a doctor (in the request or
+	 * already saved as one), checks the edited details and copies the doctor fields onto the saved user.
+	 * Doctor fields the request leaves out keep their saved values. Other users are left as they are.
 	 */
 	public void applyEdit(M_User1 request, M_User1 saved) {
-		if (!isDoctor(request)) {
+		// 1. Not a doctor in the request and not saved as one: nothing to check
+		if (!isDoctor(request) && !isDoctor(saved)) {
 			return;
 		}
+		// 2. Doctor fields missing from the request keep their saved values
+		keepSavedDoctorDetails(request, saved);
+
+		// 3. Check the details as they will be after the edit, then copy the doctor fields
 		ClinicalSpecialistValidation.throwIfAny(check(request, saved.getUserID()));
 		saved.setIsClinicianSpecialist(true);
 		saved.setWhatsAppNo(request.getWhatsAppNo());
@@ -108,6 +113,28 @@ public class ClinicalSpecialistUserService {
 
 	private static boolean isDoctor(M_User1 user) {
 		return Boolean.TRUE.equals(user.getIsClinicianSpecialist());
+	}
+
+	/** Fills each doctor field the request did not send (null) with the saved value. */
+	private static void keepSavedDoctorDetails(M_User1 request, M_User1 saved) {
+		if (request.getWhatsAppNo() == null) {
+			request.setWhatsAppNo(saved.getWhatsAppNo());
+		}
+		if (request.getPlace() == null) {
+			request.setPlace(saved.getPlace());
+		}
+		if (request.getRegistrationNo() == null) {
+			request.setRegistrationNo(saved.getRegistrationNo());
+		}
+		if (request.getPlaceOfWork() == null) {
+			request.setPlaceOfWork(saved.getPlaceOfWork());
+		}
+		if (request.getSpecialisation() == null) {
+			request.setSpecialisation(saved.getSpecialisation());
+		}
+		if (request.getSpecialistType() == null) {
+			request.setSpecialistType(saved.getSpecialistType());
+		}
 	}
 
 	private static void trimDoctorDetails(M_User1 user) {

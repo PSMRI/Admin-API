@@ -149,15 +149,61 @@ class ClinicalSpecialistUserServiceTest {
 		assertEquals("NMC-1", saved.getRegistrationNo());
 	}
 
+	/** A doctor as saved in m_user, with all doctor details filled. */
+	private static M_User1 savedDoctor() {
+		M_User1 saved = doctor("dr.anilrao", "9437012345", "anil@example.com");
+		saved.setUserID(2526);
+		saved.setPlaceOfWork("AIIMS Raipur");
+		saved.setSpecialisation("Pulmonology");
+		return saved;
+	}
+
+	/** An edit request from a screen that does not send isClinicianSpecialist or the doctor fields. */
+	private static M_User1 editWithoutDoctorFields(String phone, String email) {
+		M_User1 request = new M_User1();
+		request.setFirstName("Anil Kumar");
+		request.setContactNo(phone);
+		request.setEmailID(email);
+		return request;
+	}
+
 	@Test
-	void editWithoutFlagLeavesDoctorDetails() {
-		M_User1 saved = new M_User1();
-		saved.setIsClinicianSpecialist(true);
-		saved.setSpecialistType("RADIOLOGIST");
+	void editOfSavedDoctorWithoutFlagIsStillChecked() {
+		when(doctorRepo.countDoctorsWithPhone("9437022222", 2526)).thenReturn(1L);
+		M_User1 saved = savedDoctor();
 
-		service.applyEdit(new M_User1(), saved);
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+				() -> service.applyEdit(editWithoutDoctorFields("9437022222", ""), saved));
 
+		assertTrue(e.getMessage().contains("Email ID is required"));
+		assertTrue(e.getMessage().contains("Phone number is already registered to another doctor"));
+	}
+
+	@Test
+	void editOfSavedDoctorWithoutFlagKeepsDoctorDetails() {
+		M_User1 saved = savedDoctor();
+
+		service.applyEdit(editWithoutDoctorFields("9437012345", "anil@example.com"), saved);
+
+		verify(doctorRepo).countDoctorsWithPhone("9437012345", 2526);
 		assertTrue(saved.getIsClinicianSpecialist());
-		assertEquals("RADIOLOGIST", saved.getSpecialistType());
+		assertEquals("9437012345", saved.getWhatsAppNo());
+		assertEquals("Raipur", saved.getPlace());
+		assertEquals("NMC-1", saved.getRegistrationNo());
+		assertEquals("AIIMS Raipur", saved.getPlaceOfWork());
+		assertEquals("Pulmonology", saved.getSpecialisation());
+		assertEquals("CHEST_PHYSICIAN", saved.getSpecialistType());
+	}
+
+	@Test
+	void editOfOtherUserIsNotChecked() {
+		M_User1 saved = new M_User1();
+		saved.setUserID(100);
+
+		service.applyEdit(editWithoutDoctorFields("12345", ""), saved);
+
+		verify(doctorRepo, never()).countDoctorsWithPhone(any(), any());
+		assertNull(saved.getIsClinicianSpecialist());
+		assertNull(saved.getSpecialistType());
 	}
 }
