@@ -251,15 +251,19 @@ public class IndentRequestController {
 	@Operation(summary = "11. One indent with lines (requester, approver or read-only view)")
 	@GetMapping(value = "/{indentId}", headers = "Authorization", produces = "application/json")
 	public String getById(@PathVariable("indentId") Integer indentId,
-			@RequestParam(required = false) Integer usrMappingId, HttpServletRequest request) {
-		return run("get indent", () -> indentService.getById(userId(request), usrMappingId, indentId));
+			@RequestParam(required = false) Integer usrMappingId, @RequestParam(required = false) Integer serviceID,
+			@RequestParam(required = false) Integer fromFacilityId, HttpServletRequest request) {
+		return run("get indent",
+				() -> indentService.getById(userId(request), usrMappingId, serviceID, fromFacilityId, indentId));
 	}
 
 	@Operation(summary = "12. Status timeline, oldest first")
 	@GetMapping(value = "/{indentId}/history", headers = "Authorization", produces = "application/json")
 	public String history(@PathVariable("indentId") Integer indentId,
-			@RequestParam(required = false) Integer usrMappingId, HttpServletRequest request) {
-		return run("get indent history", () -> indentService.getHistory(userId(request), usrMappingId, indentId));
+			@RequestParam(required = false) Integer usrMappingId, @RequestParam(required = false) Integer serviceID,
+			@RequestParam(required = false) Integer fromFacilityId, HttpServletRequest request) {
+		return run("get indent history",
+				() -> indentService.getHistory(userId(request), usrMappingId, serviceID, fromFacilityId, indentId));
 	}
 
 	/* ------------------------------------------------------------------ */

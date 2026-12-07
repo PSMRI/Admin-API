@@ -595,10 +595,10 @@ public class IndentServiceImpl implements IndentService {
 
 	@Override
 	@Transactional
-	public String getById(Integer userId, Integer usrMappingId, Integer indentId) {
-		StoreContext store = access.resolveViewer(userId, usrMappingId);
+	public String getById(Integer userId, Integer usrMappingId, Integer serviceId, Integer fromFacilityId,
+			Integer indentId) {
 		Indent indent = loadIndent(indentId);
-		View view = viewFor(store, indent);
+		View view = callerView(userId, usrMappingId, serviceId, fromFacilityId, indent);
 		if (isFulfilmentTracked(indent.getStatus())) {
 			recalcFulfilment(indent, "system");
 		}
@@ -607,10 +607,10 @@ public class IndentServiceImpl implements IndentService {
 
 	@Override
 	@Transactional(readOnly = true)
-	public String getHistory(Integer userId, Integer usrMappingId, Integer indentId) {
-		StoreContext store = access.resolveViewer(userId, usrMappingId);
+	public String getHistory(Integer userId, Integer usrMappingId, Integer serviceId, Integer fromFacilityId,
+			Integer indentId) {
 		Indent indent = loadIndent(indentId);
-		viewFor(store, indent);
+		callerView(userId, usrMappingId, serviceId, fromFacilityId, indent);
 		List<IndentStatusHistory> rows = historyRepo.findByIndentIdOrderByHistoryIdAsc(indentId);
 
 		Set<Integer> userIds = new HashSet<>();
@@ -1175,6 +1175,46 @@ public class IndentServiceImpl implements IndentService {
 	 * register scope covers either store -> VIEWER (read only). Drafts: requesting
 	 * store only.
 	 */
+	/**
+	 * View for GET /indent/{id} and /history. First the Inventory mapping (viewFor);
+	 * if that refuses, the admin-hierarchy stores, as on /indent/raised:
+	 * indent raised from one of them -> REQUESTER (Drafts too); indent addressed to
+	 * the caller (toUserId) or to one of their stores -> VIEWER (read only, not Drafts).
+	 * serviceId narrows the hierarchy; fromFacilityId, when sent, must be one of its stores.
+	 */
+	private View callerView(Integer userId, Integer usrMappingId, Integer serviceId, Integer fromFacilityId,
+			Indent indent) {
+		IndentException denied;
+		try {
+			StoreContext store = access.resolveViewer(userId, usrMappingId);
+			try {
+				return viewFor(store, indent);
+			} catch (IndentException e) {
+				if (e.getStatusCode() != IndentException.FORBIDDEN) {
+					throw e;
+				}
+				denied = e;
+			}
+		} catch (IndentException e) {
+			if (e.getStatusCode() != IndentException.FORBIDDEN) {
+				throw e;
+			}
+			denied = IndentException.forbidden("This indent is outside your store's level");
+		}
+		Set<Integer> stores = access.hierarchyStoreIds(userId, serviceId);
+		if (fromFacilityId != null) {
+			stores.retainAll(Set.of(fromFacilityId));
+		}
+		if (stores.contains(indent.getFromFacilityId())) {
+			return View.REQUESTER;
+		}
+		boolean toSide = Objects.equals(indent.getToUserId(), userId) || stores.contains(indent.getToFacilityId());
+		if (toSide && !Indent.STATUS_DRAFT.equals(indent.getStatus())) {
+			return View.VIEWER;
+		}
+		throw denied;
+	}
+
 	private View viewFor(StoreContext store, Indent indent) {
 		boolean atFrom = store.facilityId != null && Objects.equals(indent.getFromFacilityId(), store.facilityId);
 		boolean atTo = store.facilityId != null && Objects.equals(indent.getToFacilityId(), store.facilityId);

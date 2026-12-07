@@ -75,10 +75,11 @@ public interface IndentService {
 	String getRaised(Integer userId, IndentListFilter filter);
 
 	/** 11. One indent with lines (view depends on the caller). */
-	String getById(Integer userId, Integer usrMappingId, Integer indentId);
+	String getById(Integer userId, Integer usrMappingId, Integer serviceId, Integer fromFacilityId, Integer indentId);
 
 	/** 12. Status timeline, oldest first. */
-	String getHistory(Integer userId, Integer usrMappingId, Integer indentId);
+	String getHistory(Integer userId, Integer usrMappingId, Integer serviceId, Integer fromFacilityId,
+			Integer indentId);
 
 	/* ---------- Approve Indent screen ---------- */
 
