@@ -26,6 +26,7 @@ import java.sql.Timestamp;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -61,6 +62,12 @@ public class IndentRegisterDao {
 		public Collection<Integer> scope;
 		/** With scope: indents raised to this user (ToUserID) are visible too. */
 		public Integer orToUserId;
+		/**
+		 * forApproval: indents raised to one of these stores OR to approverUserId (ToUserID).
+		 * Both null = not used; empty stores and null user = no match.
+		 */
+		public Collection<Integer> approverStores;
+		public Integer approverUserId;
 		/** Drafts: true = only Drafts of draftOwner are visible; false = never. */
 		public boolean includeOwnDrafts;
 		public Integer draftOwner;
@@ -218,6 +225,18 @@ public class IndentRegisterDao {
 		if (c.toFacilityId != null) {
 			w.append(" AND i.toFacilityId = :to");
 			p.put("to", c.toFacilityId);
+		}
+		if (c.approverStores != null || c.approverUserId != null) {
+			List<String> or = new ArrayList<>();
+			if (c.approverStores != null && !c.approverStores.isEmpty()) {
+				or.add("i.toFacilityId IN :apStores");
+				p.put("apStores", c.approverStores);
+			}
+			if (c.approverUserId != null) {
+				or.add("i.toUserId = :apUser");
+				p.put("apUser", c.approverUserId);
+			}
+			w.append(or.isEmpty() ? " AND 1 = 0" : " AND (" + String.join(" OR ", or) + ")");
 		}
 		if (c.locationFromIn != null) {
 			String toMe = c.orToUserId == null ? null : "i.toUserId = :me";

@@ -738,10 +738,11 @@ public class IndentServiceImpl implements IndentService {
 	@Transactional(readOnly = true)
 	public String getForApproval(Integer userId, IndentListFilter filter) {
 		IndentListFilter f = filter == null ? new IndentListFilter() : filter;
-		StoreContext store = access.resolveStore(userId, f.getUsrMappingId());
-		access.requireApprover(store, "view indents for approval");
 		IndentRegisterDao.Criteria c = new IndentRegisterDao.Criteria();
-		c.toFacilityId = store.facilityId;
+		// Store Manager (Inventory mapping) and / or admin (indents raised to them or to their
+		// adminHierarchy stores, narrowed by serviceID)
+		c.approverStores = new ArrayList<>(approverStores(userId, f.getUsrMappingId(), f.getServiceID()));
+		c.approverUserId = userId;
 		c.fromFacilityId = f.getFromFacilityId();
 		c.indentType = normalizeIndentTypeOrNull(f.getIndentType());
 		Collection<String> statuses = parseStatuses(f.getStatus(), NON_DRAFT_STATUSES);
@@ -767,12 +768,17 @@ public class IndentServiceImpl implements IndentService {
 		if (request.getItems() == null || request.getItems().isEmpty()) {
 			throw IndentException.validation(List.of(IndentFieldError.header("items", "At least one line action is required")));
 		}
-		StoreContext store = access.resolveStore(userId, request.getUsrMappingId());
-		access.requireApprover(store, "approve, reject or hold an indent");
 		Indent indent = loadIndent(request.getIndentId());
-		if (!Objects.equals(indent.getToFacilityId(), store.facilityId)) {
-			throw IndentException.forbidden("This indent was not raised to your store");
+		// Store Manager of the To store, or the admin the indent was raised to (ToUserID) /
+		// whose adminHierarchy stores include the To store
+		Set<Integer> mine = approverStores(userId, request.getUsrMappingId(), request.getServiceID());
+		boolean toMe = Objects.equals(indent.getToUserId(), userId);
+		if (!toMe && !mine.contains(indent.getToFacilityId())) {
+			throw IndentException.forbidden("This indent was not raised to you or your store");
 		}
+		StoreContext store = new StoreContext();
+		store.userId = userId;
+		store.facilityId = indent.getToFacilityId();
 		if (!AWAITING_ACTION.contains(indent.getStatus())) {
 			throw IndentException.badRequest("Indent is " + indent.getStatus() + " and cannot be actioned");
 		}
@@ -853,8 +859,8 @@ public class IndentServiceImpl implements IndentService {
 				} else {
 					li.setStatus(qty == li.getRequestedQty() ? IndentItem.STATUS_APPROVED
 							: IndentItem.STATUS_PARTIALLY_APPROVED);
-					int available = views.supplierStock(store.facilityId, li);
-					if (qty > available) {
+					int available = store.facilityId == null ? 0 : views.supplierStock(store.facilityId, li);
+					if (store.facilityId != null && qty > available) {
 						JsonObject w = new JsonObject();
 						w.addProperty("indentItemId", li.getIndentItemId());
 						w.addProperty("message", "Approved qty " + qty + " is more than your available stock " + available);
@@ -1257,9 +1263,10 @@ public class IndentServiceImpl implements IndentService {
 		if (stores.contains(indent.getFromFacilityId())) {
 			return View.REQUESTER;
 		}
+		// the admin the indent was raised to (ToUserID) or who holds the To store: approver view
 		boolean toSide = Objects.equals(indent.getToUserId(), userId) || stores.contains(indent.getToFacilityId());
 		if (toSide && !Indent.STATUS_DRAFT.equals(indent.getStatus())) {
-			return View.VIEWER;
+			return View.APPROVER;
 		}
 		// register view: an indent of a store under the admin's hierarchy stores (read only)
 		if (!Indent.STATUS_DRAFT.equals(indent.getStatus())) {
@@ -1269,6 +1276,27 @@ public class IndentServiceImpl implements IndentService {
 			}
 		}
 		throw denied;
+	}
+
+	/**
+	 * Stores whose incoming indents the caller may approve: their Inventory mapping store when
+	 * the role is an approver, plus their adminHierarchy stores (narrowed by serviceId).
+	 * Indents raised to the caller by ToUserID are handled by the callers.
+	 */
+	private Set<Integer> approverStores(Integer userId, Integer usrMappingId, Integer serviceId) {
+		Set<Integer> out = new LinkedHashSet<>();
+		try {
+			StoreContext store = access.resolveStore(userId, usrMappingId);
+			if (store.approver && store.facilityId != null) {
+				out.add(store.facilityId);
+			}
+		} catch (IndentException e) {
+			if (e.getStatusCode() != IndentException.FORBIDDEN) {
+				throw e;
+			}
+		}
+		out.addAll(access.hierarchyStoreIds(userId, serviceId));
+		return out;
 	}
 
 	private View viewFor(StoreContext store, Indent indent) {
@@ -1312,7 +1340,8 @@ public class IndentServiceImpl implements IndentService {
 	private Object[] requireParentStore(StoreContext store) {
 		Object[] parent = lookup.findFacility(store.parentFacilityId);
 		if (parent == null) {
-			throw IndentException.badRequest("The supplying store above " + store.facilityName + " is not active");
+			throw IndentException.badRequest("The supplying store above " + store.facilityName + " (FacilityID "
+					+ store.parentFacilityId + ") does not exist or is deleted");
 		}
 		return parent;
 	}
