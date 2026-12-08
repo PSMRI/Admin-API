@@ -45,9 +45,14 @@ public class SsdAsha {
 	private String ashaMctsEmpId;
 	@JsonProperty("asha_name")
 	private String ashaName;
-	/** Mobile: saved as m_User.UserName and ContactNo. */
+	/** Mobile: saved as m_User.ContactNo (username = Employee ID). */
 	@JsonProperty("contact_no")
 	private String contactNo;
+	/** Emergency number, when SSD sends one (else the phone is used). */
+	@JsonProperty("emergency_contact_no")
+	@com.fasterxml.jackson.annotation.JsonAlias({ "emergency_no", "emergency_contact", "emergency_mobile",
+			"emergency_number", "alternate_no", "alternate_mobile" })
+	private String emergencyContactNo;
 	/** 1 = active in SSD. */
 	@JsonProperty("asha_status")
 	private Integer ashaStatus;

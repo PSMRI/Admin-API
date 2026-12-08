@@ -66,8 +66,9 @@ import com.iemr.admin.service.rolemaster.Role_MasterInter;
 /**
  * Brings ASHAs from the Assam SSD portal into m_User.
  *
- * <p>Mapping: asha_mcts_emp_id → EmployeeID, contact_no → UserName (and ContactNo,
- * EmergencyContactNo), designation = ASHA (ssd.asha.designation), gender Female,
+ * <p>Mapping: asha_mcts_emp_id → EmployeeID and UserName, contact_no → ContactNo (must not be
+ * another user's contact number or username), emergency number from SSD when sent, else
+ * contact_no → EmergencyContactNo, designation = ASHA (ssd.asha.designation), gender Female,
  * password = ssd.asha.default-password (hashed like Bulk Upload). Like Bulk Upload,
  * only m_User and m_UserDemographics are written; role / facility mapping is done
  * later from the existing screens.</p>
@@ -240,13 +241,13 @@ public class SsdAshaSyncService {
 				Integer id = tx.execute(s -> updateEmployeeId(row, actor));
 				row.setSyncResult("UPDATED");
 				row.setSyncedUserId(id);
-				row.setMessage("Employee ID of username " + row.getMobile() + " changed from " + old + " to "
-						+ row.getMctsId());
+				row.setMessage("Employee ID of username " + row.getExistingUserName() + " changed from " + old
+						+ " to " + row.getMctsId());
 			} else if (SsdAshaRow.ACTION_UPDATE_EMPLOYEE_ID.equals(row.getAction())) {
 				Integer id = tx.execute(s -> updateEmployeeId(row, actor));
 				row.setSyncResult("UPDATED");
 				row.setSyncedUserId(id);
-				row.setMessage("Employee ID " + row.getMctsId() + " added to username " + row.getMobile());
+				row.setMessage("Employee ID " + row.getMctsId() + " added to username " + row.getExistingUserName());
 			} else if (SsdAshaRow.ACTION_CREATE.equals(row.getAction())) {
 				if (provider.id == null) {
 					throw new SsdSyncException(provider.error);
@@ -254,7 +255,8 @@ public class SsdAshaSyncService {
 				Integer id = tx.execute(s -> createUser(row, ssd, masters, provider.id, actor));
 				row.setSyncResult("CREATED");
 				row.setSyncedUserId(id);
-				row.setMessage("User created with username " + row.getMobile());
+				row.setExistingUserName(row.getMctsId());
+				row.setMessage("User created with username " + row.getMctsId() + " (contact " + row.getMobile() + ")");
 			}
 			row.setInSystem(true);
 			row.setSyncable(false);
@@ -286,7 +288,7 @@ public class SsdAshaSyncService {
 		if (current != null && !current.equals(expected) && !current.equals(row.getMctsId())) {
 			throw new SsdSyncException("User " + user.getUserName() + " now has Employee ID " + current);
 		}
-		if (!row.getMobile().equals(user.getUserName())) {
+		if (!user.getUserName().equals(row.getExistingUserName())) {
 			throw new SsdSyncException("User " + user.getUserID() + " now has username " + user.getUserName());
 		}
 		if (!userLookup.findActiveByEmployeeIds(List.of(row.getMctsId())).stream()
@@ -300,12 +302,13 @@ public class SsdAshaSyncService {
 
 	private Integer createUser(SsdAshaRow row, SsdAsha ssd, Masters m, Integer serviceProviderID, String actor) {
 		// re-check inside the transaction: another sync may have created it meanwhile
-		if (!userLookup.findActiveByUserNames(List.of(row.getMobile())).isEmpty()) {
-			throw new SsdSyncException("Username " + row.getMobile() + " already exists");
+		if (!userLookup.findActiveByUserNames(List.of(row.getMctsId())).isEmpty()) {
+			throw new SsdSyncException("Username " + row.getMctsId() + " already exists");
 		}
 		if (!userLookup.findActiveByEmployeeIds(List.of(row.getMctsId())).isEmpty()) {
 			throw new SsdSyncException("Employee ID " + row.getMctsId() + " already exists");
 		}
+		requireContactFree(userLookup, row.getMobile());
 		NameParts name = splitName(ssd.getAshaName(), m);
 
 		M_User1 u = new M_User1();
@@ -316,9 +319,9 @@ public class SsdAshaSyncService {
 		u.setGenderID(m.genderId == null ? null : m.genderId.shortValue());
 		u.setDesignationID(m.designationId);
 		u.setDesignationName(m.designationName);
-		u.setUserName(row.getMobile());
+		u.setUserName(row.getMctsId());
 		u.setContactNo(row.getMobile());
-		u.setEmergencyContactNo(row.getMobile());
+		u.setEmergencyContactNo(emergencyOr(ssd.getEmergencyContactNo(), row.getMobile()));
 		u.setEmployeeID(row.getMctsId());
 		u.setdOB(parseDate(ssd.getDob()));
 		u.setdOJ(parseDate(ssd.getDoj()));
@@ -378,11 +381,16 @@ public class SsdAshaSyncService {
 				idCount.merge(id, 1, Integer::sum);
 			}
 		}
+		// username = Employee ID (MCTS id) for new users; older users may still have username = phone
 		Map<String, M_User1> byUserName = new HashMap<>();
 		Map<String, List<M_User1>> byEmpId = new HashMap<>();
 		Map<String, M_User1> byContact = new HashMap<>();
+		Set<String> names = new HashSet<>(phoneCount.keySet());
+		names.addAll(idCount.keySet());
+		if (!names.isEmpty()) {
+			userLookup.findActiveByUserNames(names).forEach(u -> byUserName.put(u.getUserName(), u));
+		}
 		if (!phoneCount.isEmpty()) {
-			userLookup.findActiveByUserNames(phoneCount.keySet()).forEach(u -> byUserName.put(u.getUserName(), u));
 			userLookup.findActiveByContactNos(phoneCount.keySet()).forEach(u -> byContact.putIfAbsent(u.getContactNo(), u));
 		}
 		if (!idCount.isEmpty()) {
@@ -394,10 +402,11 @@ public class SsdAshaSyncService {
 			SsdAshaRow r = baseRow(a);
 			String phone = r.getMobile();
 			String id = r.getMctsId();
-			M_User1 byPhone = phone == null ? null : byUserName.get(phone);
 			List<M_User1> withId = id == null ? List.of() : byEmpId.getOrDefault(id, List.of());
 			M_User1 byId = withId.isEmpty() ? null : withId.get(0);
-			M_User1 existing = byPhone != null ? byPhone : byId;
+			M_User1 byIdName = id == null ? null : byUserName.get(id);
+			M_User1 byPhone = phone == null ? null : byUserName.get(phone);
+			M_User1 existing = byId != null ? byId : byIdName != null ? byIdName : byPhone;
 			if (existing != null) {
 				r.setInSystem(true);
 				r.setExistingUserId(existing.getUserID());
@@ -408,59 +417,82 @@ public class SsdAshaSyncService {
 
 			if (id == null) {
 				not(r, SsdAshaRow.INVALID, "MCTS ID is missing in SSD");
-			} else if (phone == null) {
-				not(r, SsdAshaRow.INVALID, "Mobile number in SSD is missing or invalid (" + a.getContactNo() + ")"
-						+ (byId != null ? "; Employee ID belongs to username " + byId.getUserName() : ""));
-			} else if (phoneCount.getOrDefault(phone, 0) > 1 || idCount.getOrDefault(id, 0) > 1) {
-				not(r, SsdAshaRow.DUPLICATE_IN_SSD, phoneCount.getOrDefault(phone, 0) > 1
-						? "Mobile " + phone + " appears more than once in SSD data"
-						: "MCTS ID " + id + " appears more than once in SSD data");
+			} else if (idCount.getOrDefault(id, 0) > 1) {
+				not(r, SsdAshaRow.DUPLICATE_IN_SSD, "MCTS ID " + id + " appears more than once in SSD data");
+			} else if (byId != null) {
+				// Employee ID already in AMRIT: nothing to create
+				not(r, SsdAshaRow.IN_SYSTEM, "Already in system (Employee ID " + id + ", username "
+						+ byId.getUserName() + ")");
+			} else if (byIdName != null) {
+				// username = MCTS id but Employee ID blank / different
+				if (trim(byIdName.getEmployeeID()) == null) {
+					r.setMatchStatus(SsdAshaRow.UPDATE_EMPLOYEE_ID);
+					r.setAction(SsdAshaRow.ACTION_UPDATE_EMPLOYEE_ID);
+					r.setSyncable(true);
+					r.setEmployeeIdUpdatable(true);
+					r.setMessage("Username " + id + " has no Employee ID; sync will add " + id);
+				} else {
+					not(r, SsdAshaRow.EMPLOYEE_ID_MISMATCH, "Username " + id + " has Employee ID "
+							+ byIdName.getEmployeeID().trim() + "; use Update Employee ID to change it to " + id);
+					r.setEmployeeIdUpdatable(true);
+				}
 			} else if (byPhone != null) {
+				// older user created with username = phone
 				String emp = trim(byPhone.getEmployeeID());
-				if (id.equals(emp)) {
-					not(r, SsdAshaRow.IN_SYSTEM, "Already in system (username and Employee ID match)");
-				} else if (emp == null) {
-					if (byId != null && !byId.getUserID().equals(byPhone.getUserID())) {
-						not(r, SsdAshaRow.EMPLOYEE_ID_MISMATCH, "Employee ID " + id + " already belongs to username "
-								+ byId.getUserName() + "; need to update phone number there");
-					} else {
-						r.setMatchStatus(SsdAshaRow.UPDATE_EMPLOYEE_ID);
-						r.setAction(SsdAshaRow.ACTION_UPDATE_EMPLOYEE_ID);
-						r.setSyncable(true);
-						r.setEmployeeIdUpdatable(true);
-						r.setMessage("Username " + phone + " has no Employee ID; Update Employee ID / sync will add " + id);
-					}
-				} else if (byId != null) {
-					not(r, SsdAshaRow.EMPLOYEE_ID_MISMATCH, "Username " + phone + " has Employee ID " + emp
-							+ ", SSD has " + id + ", but " + id + " already belongs to username " + byId.getUserName()
-							+ "; cannot update");
+				if (emp == null) {
+					r.setMatchStatus(SsdAshaRow.UPDATE_EMPLOYEE_ID);
+					r.setAction(SsdAshaRow.ACTION_UPDATE_EMPLOYEE_ID);
+					r.setSyncable(true);
+					r.setEmployeeIdUpdatable(true);
+					r.setMessage("Username " + phone + " (older user, username = phone) has no Employee ID; sync will add " + id);
 				} else {
 					not(r, SsdAshaRow.EMPLOYEE_ID_MISMATCH, "Username " + phone + " has Employee ID " + emp
 							+ ", SSD has " + id + "; use Update Employee ID to change it to " + id);
 					r.setEmployeeIdUpdatable(true);
 				}
-			} else if (byId != null) {
-				not(r, SsdAshaRow.NEED_PHONE_UPDATE, "Need to update phone number: Employee ID " + id
-						+ " belongs to username " + byId.getUserName() + ", SSD mobile is " + phone);
+			} else if (phone == null) {
+				not(r, SsdAshaRow.INVALID, "Mobile number in SSD is missing or invalid (" + a.getContactNo()
+						+ "); it is needed as the contact number");
+			} else if (phoneCount.getOrDefault(phone, 0) > 1) {
+				not(r, SsdAshaRow.DUPLICATE_IN_SSD, "Mobile " + phone
+						+ " appears more than once in SSD data; contact number must be unique");
 			} else if (byContact.containsKey(phone)) {
 				M_User1 c = byContact.get(phone);
 				r.setExistingUserId(c.getUserID());
 				r.setExistingUserName(c.getUserName());
 				r.setExistingEmployeeId(trim(c.getEmployeeID()));
 				r.setExistingName(fullName(c));
-				not(r, SsdAshaRow.CONTACT_IN_USE, "Mobile " + phone + " is the contact number of username "
-						+ c.getUserName() + "; not created");
+				not(r, SsdAshaRow.CONTACT_IN_USE, "Mobile " + phone + " is already the contact number of username "
+						+ c.getUserName() + "; contact number must be unique, not created");
 			} else if (!isActive(a)) {
 				not(r, SsdAshaRow.INACTIVE, "Inactive in SSD (" + statusText(a) + "); not created");
 			} else {
 				r.setMatchStatus(SsdAshaRow.NEW);
 				r.setAction(SsdAshaRow.ACTION_CREATE);
 				r.setSyncable(true);
-				r.setMessage("Not in system; sync will create username " + phone);
+				r.setMessage("Not in system; sync will create username " + id + " (contact " + phone + ")");
 			}
 			rows.add(r);
 		}
 		return rows;
+	}
+
+	/** Emergency number from SSD when it is a valid mobile, else the contact number. */
+	static String emergencyOr(String ssdEmergency, String phone) {
+		String e = normalizePhone(ssdEmergency);
+		return e != null ? e : phone;
+	}
+
+	/** Contact numbers must be unique: refuse when another active user has it as contact or username. */
+	static void requireContactFree(SsdUserLookupRepo lookup, String phone) {
+		if (phone == null) {
+			throw new SsdSyncException("Mobile number is missing; it is needed as the contact number");
+		}
+		M_User1 c = lookup.findActiveByContactNos(List.of(phone)).stream().findFirst()
+				.orElse(lookup.findActiveByUserNames(List.of(phone)).stream().findFirst().orElse(null));
+		if (c != null) {
+			throw new SsdSyncException("Contact number " + phone + " is already used by username " + c.getUserName());
+		}
 	}
 
 	/**

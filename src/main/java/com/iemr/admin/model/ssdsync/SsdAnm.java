@@ -49,4 +49,9 @@ public class SsdAnm {
 	@JsonProperty("mobile_number")
 	@JsonAlias({ "contact_no", "mobile", "mobile_no", "phone", "phone_no", "contact_number", "contact" })
 	private String contactNo;
+	/** Emergency number, when SSD sends one (else the phone is used). */
+	@JsonProperty("emergency_contact_no")
+	@com.fasterxml.jackson.annotation.JsonAlias({ "emergency_no", "emergency_contact", "emergency_mobile",
+			"emergency_number", "alternate_no", "alternate_mobile" })
+	private String emergencyContactNo;
 }

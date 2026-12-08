@@ -311,8 +311,9 @@ public class SsdAnmSyncService {
 				row.setSyncResult("CREATED");
 				row.setSyncedUserId(id);
 				row.setExistingUserId(id);
-				row.setExistingUserName(row.getMobile());
-				row.setMessage("User created with username " + row.getMobile() + ", Employee ID " + row.getEmpId());
+				row.setExistingUserName(row.getEmpId());
+				row.setMessage("User created with username " + row.getEmpId() + " (Employee ID), contact "
+						+ row.getMobile());
 			}
 			row.setInSystem(true);
 			row.setSyncable(false);
@@ -352,14 +353,16 @@ public class SsdAnmSyncService {
 
 	private Integer createUser(SsdAnmRow row, SsdAnm ssd, Masters m, Integer serviceProviderID, String actor) {
 		if (row.getMobile() == null) {
-			throw new SsdSyncException("Phone number not present in SSD list; not created");
+			throw new SsdSyncException("Phone number not present in SSD list; it is needed as the contact number");
 		}
-		if (!userLookup.findActiveByUserNames(List.of(row.getMobile())).isEmpty()) {
-			throw new SsdSyncException("Username " + row.getMobile() + " already exists");
+		// username = Employee ID; contact number = SSD phone and must be unique
+		if (!userLookup.findActiveByUserNames(List.of(row.getEmpId())).isEmpty()) {
+			throw new SsdSyncException("Username " + row.getEmpId() + " already exists");
 		}
 		if (!userLookup.findActiveByEmployeeIds(List.of(row.getEmpId())).isEmpty()) {
 			throw new SsdSyncException("Employee ID " + row.getEmpId() + " already exists");
 		}
+		SsdAshaSyncService.requireContactFree(userLookup, row.getMobile());
 		boolean anm = "ANM".equals(row.getDesignation());
 		M_Designation des = anm ? m.anm : m.cho;
 		NameParts name = splitName(ssd.getEmpName(), m);
@@ -373,9 +376,9 @@ public class SsdAnmSyncService {
 		u.setGenderID(genderId == null ? null : genderId.shortValue());
 		u.setDesignationID(des.getDesignationID());
 		u.setDesignationName(des.getDesignationName());
-		u.setUserName(row.getMobile());
+		u.setUserName(row.getEmpId());
 		u.setContactNo(row.getMobile());
-		u.setEmergencyContactNo(row.getMobile());
+		u.setEmergencyContactNo(SsdAshaSyncService.emergencyOr(ssd.getEmergencyContactNo(), row.getMobile()));
 		u.setEmployeeID(row.getEmpId());
 		u.setPassword(hashPassword(defaultPassword));
 		u.setStatusID(2);
@@ -459,8 +462,13 @@ public class SsdAnmSyncService {
 			userLookup.findActiveByEmployeeIds(ids)
 					.forEach(u -> byEmpId.computeIfAbsent(u.getEmployeeID().trim(), x -> new ArrayList<>()).add(u));
 		}
+		Set<String> userNames = new HashSet<>(phones);
+		userNames.addAll(ids);
+		if (!userNames.isEmpty()) {
+			// username = Employee ID for new users; older users may have username = phone
+			userLookup.findActiveByUserNames(userNames).forEach(u -> byUserName.put(u.getUserName(), u));
+		}
 		if (!phones.isEmpty()) {
-			userLookup.findActiveByUserNames(phones).forEach(u -> byUserName.put(u.getUserName(), u));
 			userLookup.findActiveByContactNos(phones).forEach(u -> byContact.putIfAbsent(u.getContactNo(), u));
 		}
 		if (!nameKeys.isEmpty()) {
@@ -477,6 +485,7 @@ public class SsdAnmSyncService {
 			String ph = r.getMobile();
 			List<M_User1> withId = id == null ? List.of() : byEmpId.getOrDefault(id, List.of());
 			M_User1 byPhone = ph == null ? null : byUserName.get(ph);
+			M_User1 byIdName = id == null ? null : byUserName.get(id);
 
 			if (id == null || r.getName() == null || r.getName().isEmpty()) {
 				not(r, SsdAnmRow.INVALID, "emp_id or name is missing in SSD");
@@ -487,16 +496,21 @@ public class SsdAnmSyncService {
 			} else if (withId.size() == 1) {
 				M_User1 u = withId.get(0);
 				existing(r, u);
-				if (ph == null) {
-					not(r, SsdAnmRow.IN_SYSTEM, "Already in system (Employee ID matches, username " + u.getUserName()
-							+ "). Phone number not present in SSD list");
-				} else if (ph.equals(u.getUserName())) {
-					not(r, SsdAnmRow.IN_SYSTEM, "Already in system (username and Employee ID match)");
+				not(r, SsdAnmRow.IN_SYSTEM, "Already in system (Employee ID " + id + ", username " + u.getUserName()
+						+ ")");
+			} else if (byIdName != null) {
+				// username = Employee ID but the Employee ID field is blank / different
+				existing(r, byIdName);
+				r.setMatchStatus(SsdAnmRow.UPDATE_EMPLOYEE_ID);
+				r.setEmployeeIdUpdatable(true);
+				if (r.getExistingEmployeeId() == null) {
+					r.setAction(SsdAnmRow.ACTION_UPDATE_EMPLOYEE_ID);
+					r.setSyncable(true);
+					r.setMessage("Username " + id + " has no Employee ID; sync will add " + id);
 				} else {
-					not(r, SsdAnmRow.NEED_PHONE_UPDATE, "Need to update phone number: Employee ID " + id
-							+ " belongs to username " + u.getUserName() + ", SSD phone is " + ph
-							+ (byPhone != null ? " (username of " + byPhone.getUserName() + " / "
-									+ nz(trim(byPhone.getEmployeeID())) + ")" : ""));
+					r.setAction(SsdAnmRow.ACTION_NONE);
+					r.setMessage("Username " + id + " has Employee ID " + r.getExistingEmployeeId()
+							+ "; use Update Employee ID to change it to " + id);
 				}
 			} else if (byPhone != null) {
 				existing(r, byPhone);
@@ -522,8 +536,8 @@ public class SsdAnmSyncService {
 				M_User1 c = byContact.get(ph);
 				existing(r, c);
 				r.setInSystem(false);
-				not(r, SsdAnmRow.CONTACT_IN_USE,
-						"Phone " + ph + " is the contact number of username " + c.getUserName() + "; not created");
+				not(r, SsdAnmRow.CONTACT_IN_USE, "Phone " + ph + " is already the contact number of username "
+						+ c.getUserName() + "; contact number must be unique, not created");
 			} else {
 				String k = nameKey(a.getEmpName());
 				List<M_User1> same = k == null ? List.of() : byName.getOrDefault(r.getDesignation() + "|" + k, List.of());
@@ -553,8 +567,8 @@ public class SsdAnmSyncService {
 					r.setMatchStatus(SsdAnmRow.NEW);
 					r.setAction(SsdAnmRow.ACTION_CREATE);
 					r.setSyncable(true);
-					r.setMessage("Not in system; sync will create username " + ph + " (" + r.getDesignation()
-							+ ", Employee ID " + id + ")");
+					r.setMessage("Not in system; sync will create username " + id + " (" + r.getDesignation()
+							+ ", Employee ID " + id + ", contact " + ph + ")");
 				}
 			}
 			rows.add(r);
