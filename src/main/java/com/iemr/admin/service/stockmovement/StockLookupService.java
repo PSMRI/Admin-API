@@ -167,7 +167,11 @@ public class StockLookupService {
 		if (dup.intValue() > 0) {
 			throw StockException.invalid("Local supplier " + name + " already exists in your state");
 		}
-		String code = "LOCAL-" + support.nextNumber("LSUP", ctx).replace('/', '-');
+		// short code: m_supplier.SupplierCode is a small column. "LOCAL-" + yy + 6-digit yearly
+		// sequence, e.g. LOCAL-26000012 (14 chars); the LOCAL- prefix marks local suppliers.
+		String full = support.nextNumber("LSUP", ctx); // LSUP/<store>/<yyyy>/<nnnnnn>
+		String[] parts = full.split("/");
+		String code = "LOCAL-" + parts[2].substring(2) + parts[3];
 		em.createNativeQuery("INSERT INTO m_supplier (SupplierName, SupplierDesc, SupplierCode, Status, ContactPerson, "
 				+ "PhoneNo1, CST_GST_No, AddressLine1, StateID, DistrictID, ProviderServiceMapID, Deleted, CreatedBy) "
 				+ "VALUES (:n, :d, :c, 'Active', :cp, :ph, :g, :a, :st, :di, :psm, 0, :u)").setParameter("n", name)
