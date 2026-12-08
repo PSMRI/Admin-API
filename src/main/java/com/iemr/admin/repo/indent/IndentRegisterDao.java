@@ -82,6 +82,8 @@ public class IndentRegisterDao {
 		 * always kept (they are the caller's own, whatever the location). Empty = only those.
 		 */
 		public Collection<Integer> locationFromIn;
+		/** With locationFromIn: indents raised from these stores (the caller's own) are always kept. */
+		public Collection<Integer> ownFromIn;
 		public String indentType;
 		public Collection<String> statuses;
 		public Date dateFrom;
@@ -239,16 +241,20 @@ public class IndentRegisterDao {
 			w.append(or.isEmpty() ? " AND 1 = 0" : " AND (" + String.join(" OR ", or) + ")");
 		}
 		if (c.locationFromIn != null) {
-			String toMe = c.orToUserId == null ? null : "i.toUserId = :me";
-			if (toMe != null) {
-				p.put("me", c.orToUserId);
-			}
-			if (c.locationFromIn.isEmpty()) {
-				w.append(toMe == null ? " AND 1 = 0" : " AND " + toMe);
-			} else {
-				w.append(" AND (i.fromFacilityId IN :locIn" + (toMe == null ? "" : " OR " + toMe) + ")");
+			List<String> or = new ArrayList<>();
+			if (!c.locationFromIn.isEmpty()) {
+				or.add("i.fromFacilityId IN :locIn");
 				p.put("locIn", c.locationFromIn);
 			}
+			if (c.orToUserId != null) {
+				or.add("i.toUserId = :me");
+				p.put("me", c.orToUserId);
+			}
+			if (c.ownFromIn != null && !c.ownFromIn.isEmpty()) {
+				or.add("i.fromFacilityId IN :ownFrom");
+				p.put("ownFrom", c.ownFromIn);
+			}
+			w.append(or.isEmpty() ? " AND 1 = 0" : " AND (" + String.join(" OR ", or) + ")");
 		}
 		if (c.fromFacilityIn != null) {
 			if (c.fromFacilityIn.isEmpty()) {

@@ -476,21 +476,19 @@ public class StockTransferService {
 				throw StockException.invalid("Block / TU " + blockId + " is not in district " + districtId);
 			}
 		}
-		Object store;
-		if (blockId != null) {
-			store = single("SELECT MIN(f.FacilityID) FROM m_facility f WHERE f.BlockID = :id "
-					+ "AND (f.Deleted IS NULL OR f.Deleted = 0)", blockId);
-		} else if (districtId != null) {
-			store = single("SELECT MIN(f.FacilityID) FROM m_facility f WHERE f.DistrictID = :id AND f.BlockID IS NULL "
-					+ "AND (f.Deleted IS NULL OR f.Deleted = 0)", districtId);
-		} else {
-			store = single("SELECT MIN(f.FacilityID) FROM m_facility f WHERE f.StateID = :id AND f.DistrictID IS NULL "
-					+ "AND f.BlockID IS NULL AND (f.Deleted IS NULL OR f.Deleted = 0)", stateId);
+		// the store of the deepest location sent; level from the facility type (State / District /
+		// Block Store) or, when the type does not say, from the location columns
+		String level = blockId != null ? StockContext.BLOCK
+				: districtId != null ? StockContext.DISTRICT : StockContext.STATE;
+		List<Object[]> stores = support.storesAt(level, stateId, districtId, blockId, ctx.storeId);
+		if (stores.isEmpty()) {
+			throw StockException.invalid("No active " + level + " store found in "
+					+ (blockId != null ? "block " + blockId : districtId != null ? "district " + districtId
+							: "state " + stateId)
+					+ ". Create one with facility type '" + level.replace("/TU", "") + " Store'"
+					+ (StockContext.STATE.equals(level) ? " (State set, District and Block empty)" : "") + ".");
 		}
-		if (store == null) {
-			throw StockException.invalid("The destination location has no active Inventory store");
-		}
-		return toInt(store);
+		return toInt(stores.get(0)[0]);
 	}
 
 	/* TR3 inventory/transfer/list */

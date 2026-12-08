@@ -34,6 +34,7 @@ import static com.iemr.admin.service.stockmovement.StockSupport.toInt;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -259,14 +260,10 @@ public class StockLookupService {
 	public List<Map<String, Object>> getTransferDestinations(StockContext ctx, JsonObject body) {
 		String level = normalizeLevel(requireStr(body, "level"));
 		Integer parentId = integer(body, "parentID");
-		String sql;
 		if (StockContext.STATE.equals(level)) {
 			if (!ctx.isLevel(StockContext.NATIONAL)) {
 				throw StockException.forbidden("Only National can transfer to a State store");
 			}
-			sql = "SELECT s.StateID, s.StateName, MIN(f.FacilityID) FROM m_state s JOIN m_facility f "
-					+ "ON f.StateID = s.StateID AND f.DistrictID IS NULL AND f.BlockID IS NULL "
-					+ "AND (f.Deleted IS NULL OR f.Deleted = 0) GROUP BY s.StateID, s.StateName ORDER BY s.StateName";
 		} else if (StockContext.DISTRICT.equals(level)) {
 			if (ctx.isLevel(StockContext.STATE)) {
 				if (parentId != null && !parentId.equals(ctx.stateId)) {
@@ -279,9 +276,6 @@ public class StockLookupService {
 			if (parentId == null) {
 				throw StockException.invalid("parentID (stateID) is mandatory for District");
 			}
-			sql = "SELECT d.DistrictID, d.DistrictName, MIN(f.FacilityID) FROM m_district d JOIN m_facility f "
-					+ "ON f.DistrictID = d.DistrictID AND f.BlockID IS NULL AND (f.Deleted IS NULL OR f.Deleted = 0) "
-					+ "WHERE d.StateID = :p GROUP BY d.DistrictID, d.DistrictName ORDER BY d.DistrictName";
 		} else {
 			if (ctx.isLevel(StockContext.DISTRICT)) {
 				if (parentId != null && !parentId.equals(ctx.districtId)) {
@@ -294,16 +288,35 @@ public class StockLookupService {
 			if (parentId == null) {
 				throw StockException.invalid("parentID (districtID) is mandatory for Block/TU");
 			}
-			sql = "SELECT b.BlockID, b.BlockName, MIN(f.FacilityID) FROM m_districtblock b JOIN m_facility f "
-					+ "ON f.BlockID = b.BlockID AND (f.Deleted IS NULL OR f.Deleted = 0) "
-					+ "WHERE b.DistrictID = :p GROUP BY b.BlockID, b.BlockName ORDER BY b.BlockName";
 		}
-		Query q = em.createNativeQuery(sql);
+		// locations of the level (all states / districts of a state / blocks of a district), each
+		// with its store picked the same way as transfer/save (facility type first)
+		String locSql = StockContext.STATE.equals(level)
+				? "SELECT s.StateID, s.StateName FROM m_state s ORDER BY s.StateName"
+				: StockContext.DISTRICT.equals(level)
+						? "SELECT d.DistrictID, d.DistrictName FROM m_district d WHERE d.StateID = :p ORDER BY d.DistrictName"
+						: "SELECT b.BlockID, b.BlockName FROM m_districtblock b WHERE b.DistrictID = :p ORDER BY b.BlockName";
+		Query q = em.createNativeQuery(locSql);
 		if (!StockContext.STATE.equals(level)) {
 			q.setParameter("p", parentId);
 		}
 		@SuppressWarnings("unchecked")
-		List<Object[]> rows = q.getResultList();
+		List<Object[]> locs = q.getResultList();
+		List<Object[]> found = support.storesAt(level, StockContext.STATE.equals(level) ? null
+				: StockContext.DISTRICT.equals(level) ? parentId : null,
+				StockContext.BLOCK.equals(level) ? parentId : null, null, ctx.storeId);
+		Map<Integer, Integer> storeOf = new HashMap<>();
+		for (Object[] s : found) {
+			Integer key = toInt(s[StockContext.STATE.equals(level) ? 1 : StockContext.DISTRICT.equals(level) ? 2 : 3]);
+			storeOf.putIfAbsent(key, toInt(s[0]));
+		}
+		List<Object[]> rows = new ArrayList<>();
+		for (Object[] l : locs) {
+			Integer store = storeOf.get(toInt(l[0]));
+			if (store != null) {
+				rows.add(new Object[] { l[0], l[1], store });
+			}
+		}
 		Set<Integer> storeIds = new HashSet<>();
 		rows.forEach(r -> storeIds.add(toInt(r[2])));
 		Map<Integer, String[]> stores = support.storeLocations(storeIds);

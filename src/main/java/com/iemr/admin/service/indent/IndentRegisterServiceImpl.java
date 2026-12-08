@@ -210,6 +210,8 @@ public class IndentRegisterServiceImpl implements IndentRegisterService {
 	private IndentRegisterDao.Criteria criteria(IndentAccess.Scope scope, IndentListFilter f) {
 		IndentRegisterDao.Criteria c = new IndentRegisterDao.Criteria();
 		c.scope = scope.all ? null : scope.storeIds;
+		// the caller's own indents (raised from their own stores) show whatever location is picked
+		c.ownFromIn = scope.ownStores;
 		c.includeOwnDrafts = false; // Draft is never returned
 		c.fromFacilityId = f.getFromFacilityId();
 		c.toFacilityId = f.getToFacilityId();

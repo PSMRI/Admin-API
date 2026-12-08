@@ -125,7 +125,8 @@ public class StockSupport {
 				ctx.districtId = toInt(f[5]);
 				ctx.blockId = toInt(f[6]);
 			}
-			ctx.level = levelOf(ctx.stateId, ctx.districtId, ctx.blockId);
+			String typed = levelFromTypeName(facilityTypeName(ctx.storeId));
+			ctx.level = typed != null ? typed : levelOf(ctx.stateId, ctx.districtId, ctx.blockId);
 			if (ctx.parentStoreId != null) {
 				Object[] p = facility(ctx.parentStoreId);
 				ctx.parentStoreName = p == null ? null : (String) p[1];
@@ -148,6 +149,111 @@ public class StockSupport {
 			return StockContext.STATE;
 		}
 		return StockContext.NATIONAL;
+	}
+
+	/**
+	 * Level from the facility type name: "National Store" -> National, "State Store" -> State,
+	 * "District Store" -> District, "Block Store" / "BlockStore" / "TU Store" -> Block/TU.
+	 * Null when the name says nothing (then the location columns decide).
+	 */
+	public static String levelFromTypeName(String name) {
+		if (name == null) {
+			return null;
+		}
+		String n = name.toLowerCase(Locale.ROOT);
+		if (n.contains("national")) {
+			return StockContext.NATIONAL;
+		}
+		if (n.contains("state")) {
+			return StockContext.STATE;
+		}
+		if (n.contains("district")) {
+			return StockContext.DISTRICT;
+		}
+		if (n.contains("block") || n.matches(".*\\btu\\b.*")) {
+			return StockContext.BLOCK;
+		}
+		return null;
+	}
+
+	public String facilityTypeName(Integer facilityId) {
+		@SuppressWarnings("unchecked")
+		List<Object> rows = em.createNativeQuery("SELECT t.FacilityTypeName FROM m_facility f "
+				+ "JOIN m_facilitytype t ON t.FacilityTypeID = f.FacilityTypeID WHERE f.FacilityID = :id")
+				.setParameter("id", facilityId).getResultList();
+		return rows.isEmpty() || rows.get(0) == null ? null : rows.get(0).toString();
+	}
+
+	/**
+	 * Active stores of a level inside a location (state, + district, + block; null = any).
+	 * A facility's level comes from its type name when the name says it, else from its location
+	 * columns. When a location has stores typed for the level, only those count (so PHCs / SCs
+	 * in a block are not taken for the Block store). Order: child of preferParent first, then
+	 * typed, then FacilityID. Rows: [FacilityID, StateID, DistrictID, BlockID].
+	 */
+	public List<Object[]> storesAt(String level, Integer stateId, Integer districtId, Integer blockId,
+			Integer preferParent) {
+		StringBuilder sql = new StringBuilder("SELECT f.FacilityID, f.StateID, f.DistrictID, f.BlockID, "
+				+ "f.ParentFacilityID, t.FacilityTypeName FROM m_facility f "
+				+ "LEFT JOIN m_facilitytype t ON t.FacilityTypeID = f.FacilityTypeID "
+				+ "WHERE (f.Deleted IS NULL OR f.Deleted = 0)");
+		if (stateId != null) {
+			sql.append(" AND f.StateID = :s");
+		}
+		if (districtId != null) {
+			sql.append(" AND f.DistrictID = :d");
+		}
+		if (blockId != null) {
+			sql.append(" AND f.BlockID = :b");
+		}
+		jakarta.persistence.Query q = em.createNativeQuery(sql.toString());
+		if (stateId != null) {
+			q.setParameter("s", stateId);
+		}
+		if (districtId != null) {
+			q.setParameter("d", districtId);
+		}
+		if (blockId != null) {
+			q.setParameter("b", blockId);
+		}
+		@SuppressWarnings("unchecked")
+		List<Object[]> rows = q.getResultList();
+		// group key = the location the level is about (state / district / block)
+		Map<Integer, List<Object[]>> typed = new java.util.LinkedHashMap<>();
+		Map<Integer, List<Object[]>> byColumns = new java.util.LinkedHashMap<>();
+		for (Object[] r : rows) {
+			Integer st = toInt(r[1]);
+			Integer di = toInt(r[2]);
+			Integer bl = toInt(r[3]);
+			Integer key = StockContext.STATE.equals(level) ? st : StockContext.DISTRICT.equals(level) ? di : bl;
+			if (key == null && !StockContext.NATIONAL.equals(level)) {
+				continue;
+			}
+			String t = levelFromTypeName((String) r[5]);
+			if (t != null) {
+				if (t.equals(level)) {
+					typed.computeIfAbsent(key, k -> new ArrayList<>()).add(r);
+				}
+			} else if (level.equals(levelOf(st, di, bl))) {
+				byColumns.computeIfAbsent(key, k -> new ArrayList<>()).add(r);
+			}
+		}
+		List<Object[]> out = new ArrayList<>();
+		java.util.Set<Integer> keys = new java.util.LinkedHashSet<>(typed.keySet());
+		keys.addAll(byColumns.keySet());
+		for (Integer k : keys) {
+			List<Object[]> c = typed.containsKey(k) ? typed.get(k) : byColumns.get(k);
+			c.sort((a, b) -> {
+				boolean pa = preferParent != null && preferParent.equals(toInt(a[4]));
+				boolean pb = preferParent != null && preferParent.equals(toInt(b[4]));
+				if (pa != pb) {
+					return pa ? -1 : 1;
+				}
+				return Integer.compare(toInt(a[0]), toInt(b[0]));
+			});
+			out.addAll(c);
+		}
+		return out;
 	}
 
 	public void requireLevel(StockContext ctx, String action, String... levels) {

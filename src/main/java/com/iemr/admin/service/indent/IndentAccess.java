@@ -533,6 +533,8 @@ public class IndentAccess {
 		public List<Integer> storeIds = new ArrayList<>();
 		/** For the PDF title, e.g. "Darrang District Store and below". */
 		public String label;
+		/** The caller's own stores (mapping + adminHierarchy): their indents ignore the location filter. */
+		public List<Integer> ownStores = new ArrayList<>();
 	}
 
 	/**
@@ -556,6 +558,7 @@ public class IndentAccess {
 			}
 			ids.addAll(mapped);
 			names.add(ctx.facilityName);
+			s.ownStores.add(ctx.facilityId);
 		} catch (IndentException e) {
 			if (e.getStatusCode() != IndentException.FORBIDDEN) {
 				throw e;
@@ -563,6 +566,7 @@ public class IndentAccess {
 			mappingError = e;
 		}
 		Set<Integer> roots = hierarchyStoreIds(userId, serviceId);
+		s.ownStores.addAll(roots);
 		ids.addAll(hierarchyScope(userId, serviceId, null));
 		names.addAll(lookup.findFacilityNames(roots).values());
 		names.removeIf(java.util.Objects::isNull);
@@ -576,7 +580,12 @@ public class IndentAccess {
 	}
 
 	public List<Integer> registerScope(StoreContext ctx) {
-		if (ctx.globalViewer || ctx.facilityId == null || ctx.parentFacilityId == null) {
+		if (ctx.globalViewer || ctx.facilityId == null) {
+			return null;
+		}
+		// only the National store (no parent AND no state) sees all stores; a Block / District
+		// store whose parent is not set yet sees itself and below, not the whole country
+		if (ctx.parentFacilityId == null && lookup.findFacilityStateId(ctx.facilityId) == null) {
 			return null;
 		}
 		List<Integer> ids = lookup.findSelfAndDescendantFacilityIds(ctx.facilityId);
