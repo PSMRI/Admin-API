@@ -94,18 +94,41 @@ public class IndentLookupDao {
 	@SuppressWarnings("unchecked")
 	public List<Object[]> findAdminStoreMappings(Integer userId) {
 		String perm = "LOWER(COALESCE(u.adminPermissionType, ''))";
+		// facility type name: "State Store" / "District Store" / "BlockStore" / "National Store" decide the
+		// level even when the location columns are filled deeper (e.g. a District store with a BlockID)
+		String tn = "LOWER(COALESCE(t.FacilityTypeName, ''))";
+		String isBlockAdmin = perm + " LIKE '%block%'";
+		String isDistrictAdmin = perm + " LIKE '%district%'";
+		String isStateAdmin = perm + " LIKE '%state%'";
+		String isNationalAdmin = perm + " NOT LIKE '%block%' AND " + perm + " NOT LIKE '%district%' AND " + perm
+				+ " NOT LIKE '%state%'";
+		String typedOther = "(" + tn + " LIKE '%national%' OR " + tn + " LIKE '%state%' OR " + tn
+				+ " LIKE '%district%' OR " + tn + " LIKE '%block%')";
 		return em.createNativeQuery("SELECT usr.USRMappingID, f.FacilityID, usr.ProviderServiceMapID, usr.RoleID, "
 				+ "u.adminPermissionType, psm.StateID, usr.DistrictID, usr.Blockid "
 				+ "FROM m_userservicerolemapping usr JOIN m_user u ON u.UserID = usr.UserID "
 				+ "JOIN m_providerservicemapping psm ON psm.ProviderServiceMapID = usr.ProviderServiceMapID "
-				+ "JOIN m_facility f ON (f.Deleted IS NULL OR f.Deleted = 0) AND ("
-				+ "(" + perm + " LIKE '%block%' AND f.BlockID = usr.Blockid) "
-				+ "OR (" + perm + " LIKE '%district%' AND f.DistrictID = usr.DistrictID AND f.BlockID IS NULL) "
-				+ "OR (" + perm + " LIKE '%state%' AND f.StateID = psm.StateID AND f.DistrictID IS NULL AND f.BlockID IS NULL) "
-				+ "OR (" + perm + " NOT LIKE '%block%' AND " + perm + " NOT LIKE '%district%' AND " + perm
-				+ " NOT LIKE '%state%' AND f.StateID IS NULL AND f.DistrictID IS NULL AND f.BlockID IS NULL)) "
+				+ "JOIN m_facility f ON (f.Deleted IS NULL OR f.Deleted = 0) "
+				+ "LEFT JOIN m_facilitytype t ON t.FacilityTypeID = f.FacilityTypeID "
 				+ "WHERE usr.UserID = :u AND usr.RoleID = 11 AND usr.Deleted = 0 "
-				+ "AND (u.Deleted IS NULL OR u.Deleted = 0) ORDER BY f.FacilityID, usr.USRMappingID")
+				+ "AND (u.Deleted IS NULL OR u.Deleted = 0) AND ("
+				// Block Admin: a facility of the block (a BlockStore type first, see ORDER BY)
+				+ "(" + isBlockAdmin + " AND f.BlockID = usr.Blockid AND " + tn + " NOT LIKE '%district%' AND "
+				+ tn + " NOT LIKE '%state%' AND " + tn + " NOT LIKE '%national%') "
+				// District Admin: "District Store" type in the district, else the district facility with no block
+				+ "OR (" + isDistrictAdmin + " AND f.DistrictID = usr.DistrictID AND (" + tn
+				+ " LIKE '%district%' OR (f.BlockID IS NULL AND NOT " + typedOther + "))) "
+				// State Admin: "State Store" type in the state, else the state facility with no district / block
+				+ "OR (" + isStateAdmin + " AND f.StateID = psm.StateID AND (" + tn + " LIKE '%state%' OR "
+				+ "(f.DistrictID IS NULL AND f.BlockID IS NULL AND NOT " + typedOther + "))) "
+				// National Admin: "National Store" type, else the facility with no location
+				+ "OR (" + isNationalAdmin + " AND (" + tn + " LIKE '%national%' OR (f.StateID IS NULL AND "
+				+ "f.DistrictID IS NULL AND f.BlockID IS NULL AND NOT " + typedOther + "))) ) "
+				// typed store of the admin's level first, so it wins over an untyped facility at the location
+				+ "ORDER BY CASE WHEN (" + isBlockAdmin + " AND " + tn + " LIKE '%block%') OR (" + isDistrictAdmin
+				+ " AND " + tn + " LIKE '%district%') OR (" + isStateAdmin + " AND " + tn + " LIKE '%state%') OR ("
+				+ isNationalAdmin + " AND " + tn + " LIKE '%national%') THEN 0 ELSE 1 END, f.FacilityID, "
+				+ "usr.USRMappingID")
 				.setParameter("u", userId).getResultList();
 	}
 

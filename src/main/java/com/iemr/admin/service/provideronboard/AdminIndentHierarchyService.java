@@ -264,16 +264,24 @@ public class AdminIndentHierarchyService {
 			if (!stores.isEmpty() || locations.isEmpty() || LEVEL_NATIONAL.equals(level)) {
 				return stores;
 			}
+			// the store of the level: a facility typed "District Store" / "State Store" / "BlockStore"
+			// counts even when its location columns go deeper (e.g. a District store with a BlockID)
+			String tn = "LOWER(COALESCE(t.FacilityTypeName, ''))";
+			String typedOther = "(" + tn + " LIKE '%national%' OR " + tn + " LIKE '%state%' OR " + tn
+					+ " LIKE '%district%' OR " + tn + " LIKE '%block%')";
 			String where;
 			Collection<Integer> ids;
 			if (LEVEL_BLOCK.equals(level)) {
-				where = "f.BlockID IN (:ids)";
+				where = "f.BlockID IN (:ids) AND " + tn + " NOT LIKE '%district%' AND " + tn
+						+ " NOT LIKE '%state%' AND " + tn + " NOT LIKE '%national%'";
 				ids = collect(locations, "blockID");
 			} else if (LEVEL_DISTRICT.equals(level)) {
-				where = "f.DistrictID IN (:ids) AND f.BlockID IS NULL";
+				where = "f.DistrictID IN (:ids) AND (" + tn + " LIKE '%district%' OR (f.BlockID IS NULL AND NOT "
+						+ typedOther + "))";
 				ids = collect(locations, "districtID");
 			} else {
-				where = "f.StateID IN (:ids) AND f.DistrictID IS NULL AND f.BlockID IS NULL";
+				where = "f.StateID IN (:ids) AND (" + tn + " LIKE '%state%' OR (f.DistrictID IS NULL AND "
+						+ "f.BlockID IS NULL AND NOT " + typedOther + "))";
 				ids = collect(locations, "stateID");
 			}
 			if (ids.isEmpty()) {
@@ -281,7 +289,8 @@ public class AdminIndentHierarchyService {
 			}
 			@SuppressWarnings("unchecked")
 			List<Object[]> byLocation = em.createNativeQuery("SELECT f.FacilityID, f.FacilityName, f.FacilityCode, "
-					+ "f.StateID, f.DistrictID, f.BlockID FROM m_facility f WHERE " + where
+					+ "f.StateID, f.DistrictID, f.BlockID FROM m_facility f "
+					+ "LEFT JOIN m_facilitytype t ON t.FacilityTypeID = f.FacilityTypeID WHERE " + where
 					+ " AND (f.Deleted IS NULL OR f.Deleted = false) ORDER BY f.FacilityName")
 					.setParameter("ids", ids).getResultList();
 			for (Object[] r : byLocation) {

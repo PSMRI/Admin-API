@@ -362,7 +362,8 @@ public class IndentAccess {
 			String location = level + ":" + ("block".equals(level) ? r[7]
 					: "district".equals(level) ? r[6] : "state".equals(level) ? r[5] : "");
 			Integer facilityId = IndentLookupDao.toInt(r[1]);
-			// several stores at one location: the lowest FacilityID is used (same rule as the transfer API)
+			// several stores at one location: the first one is used (typed store of the level first,
+			// then the lowest FacilityID; see findAdminStoreMappings)
 			Integer chosen = facilityOfLocation.putIfAbsent(location, facilityId);
 			if (chosen != null && !chosen.equals(facilityId)) {
 				continue;
