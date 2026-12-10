@@ -146,9 +146,24 @@ public class StockLocalService {
 		items.forEach(i -> itemIds.add(requireInt(i, "itemID")));
 		Map<Integer, Object[]> itemInfo = support.items(itemIds);
 		int totalQty = 0;
+		// L1: lineAmount on every line = per-item cost per line (line amount / quantity); on none =
+		// the invoice cost split by quantity, as before
+		long withAmount = items.stream().filter(i -> decimal(i, "lineAmount") != null).count();
+		if (withAmount > 0 && withAmount < items.size()) {
+			throw StockException.invalid("Send lineAmount on every line, or on none");
+		}
+		boolean perLine = withAmount > 0;
+		BigDecimal linesTotal = BigDecimal.ZERO;
 		for (JsonObject i : items) {
 			Integer itemId = requireInt(i, "itemID");
 			support.requireItemOfClass(itemInfo, itemId, itemClass);
+			if (perLine) {
+				BigDecimal amount = decimal(i, "lineAmount");
+				if (amount.signum() < 0) {
+					throw StockException.invalid("lineAmount must be zero or more for " + itemInfo.get(itemId)[0]);
+				}
+				linesTotal = linesTotal.add(money(amount));
+			}
 			int qty = requireInt(i, "quantity");
 			if (qty <= 0) {
 				throw StockException.invalid("Quantity must be greater than zero for " + itemInfo.get(itemId)[0]);
@@ -176,11 +191,13 @@ public class StockLocalService {
 				.setParameter("u", ctx.userName).executeUpdate();
 		Integer id = support.lastInsertId();
 		for (JsonObject i : items) {
+			BigDecimal lineCost = perLine ? decimal(i, "lineAmount").divide(
+					BigDecimal.valueOf(requireInt(i, "quantity")), 4, RoundingMode.HALF_UP) : perItemCost;
 			em.createNativeQuery("INSERT INTO t_local_purchase_line (LocalPurchaseID, ItemID, Quantity, BatchNo, "
 					+ "ExpiryDate, UnitCost, Deleted) VALUES (:lp, :i, :q, :b, :e, :c, 0)").setParameter("lp", id)
 					.setParameter("i", requireInt(i, "itemID")).setParameter("q", requireInt(i, "quantity"))
 					.setParameter("b", str(i, "batchNo")).setParameter("e", date(i, "expiryDate"))
-					.setParameter("c", perItemCost).executeUpdate();
+					.setParameter("c", lineCost).executeUpdate();
 		}
 		documents.linkToRef(documentId, id);
 		support.audit("LOCAL_PURCHASE", id, "SAVE", null, "Pending", ctx.userName);
@@ -190,6 +207,10 @@ public class StockLocalService {
 		m.put("localPurchaseNo", number);
 		m.put("approvalStatus", "Pending");
 		m.put("perItemCost", perItemCost.setScale(2, RoundingMode.HALF_UP));
+		if (perLine) {
+			m.put("totalLineAmount", money(linesTotal));
+			m.put("invoiceCostMismatch", money(invoiceCost).compareTo(money(linesTotal)) != 0);
+		}
 		return m;
 	}
 

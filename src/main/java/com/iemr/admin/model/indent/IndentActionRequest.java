@@ -34,6 +34,9 @@ public class IndentActionRequest {
 	/** Needed only when the approver has more than one Inventory store mapping. */
 	private Integer usrMappingId;
 
+	/** Optional: service line of an admin approver (narrows their adminHierarchy stores). */
+	private Integer serviceID;
+
 	private List<Line> items;
 
 	@Data

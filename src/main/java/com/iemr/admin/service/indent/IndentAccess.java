@@ -37,6 +37,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import com.iemr.admin.repo.indent.IndentLookupDao;
+import com.iemr.admin.service.provideronboard.AdminIndentHierarchyService;
 
 import jakarta.annotation.PostConstruct;
 
@@ -95,15 +96,129 @@ public class IndentAccess {
 	@Value("${inventory.indent.service-line:Inventory}")
 	private String serviceLine;
 
+	/**
+	 * Service lines (m_servicemaster.ServiceName) whose Item Master the indent item pickers use,
+	 * in order of preference; the first one of the store's state that has items wins.
+	 */
+	@Value("${inventory.indent.item-service-lines:Inventory}")
+	private String itemServiceLines;
+
+	public List<String> getItemServiceLines() {
+		List<String> out = new ArrayList<>();
+		for (String s : (itemServiceLines == null ? "" : itemServiceLines).split(",")) {
+			if (!s.isBlank()) {
+				out.add(s.trim());
+			}
+		}
+		return out;
+	}
+
 	private RoleSet requesterRoles;
 	private RoleSet approverRoles;
 	private RoleSet priceRoles;
 	private RoleSet globalRoles;
 
 	private final IndentLookupDao lookup;
+	private final AdminIndentHierarchyService hierarchy;
 
-	public IndentAccess(IndentLookupDao lookup) {
+	public IndentAccess(IndentLookupDao lookup, AdminIndentHierarchyService hierarchy) {
 		this.lookup = lookup;
+		this.hierarchy = hierarchy;
+	}
+
+	/**
+	 * Store of an admin who raises an indent from the admin screens: fromFacilityId must be
+	 * one of the user's stores in GET /indent/adminHierarchy, toUserID one of its
+	 * raiseIndentTo admins and toFacilityId one of their stores (default: ParentFacilityID
+	 * of the From store, else the only store of the admin(s) above). The returned context's
+	 * parentFacilityId is the To store. Flags by level: Block raises; District / State
+	 * raise and approve; National approves, sees prices and is a global viewer.
+	 */
+	@SuppressWarnings("unchecked")
+	public StoreContext resolveHierarchyStore(Integer userId, Integer serviceId, Integer fromFacilityId,
+			Integer toFacilityId, Integer toUserId) {
+		Map<String, Object> h;
+		try {
+			h = hierarchy.getIndentHierarchy(userId, serviceId);
+		} catch (IllegalArgumentException e) {
+			throw IndentException.forbidden(e.getMessage());
+		}
+		List<Map<String, Object>> stores = (List<Map<String, Object>>) h.getOrDefault("stores", new ArrayList<>());
+		if (stores.stream().noneMatch(s -> fromFacilityId.equals(s.get("facilityID")))) {
+			throw IndentException.forbidden("Store " + fromFacilityId + " is not one of your stores");
+		}
+		Map<String, Object> raiseTo = (Map<String, Object>) h.get("raiseIndentTo");
+		List<Map<String, Object>> admins = raiseTo == null ? new ArrayList<>()
+				: (List<Map<String, Object>>) raiseTo.getOrDefault("admins", new ArrayList<>());
+		if (toUserId != null) {
+			admins = admins.stream().filter(a -> toUserId.equals(a.get("userID"))).collect(Collectors.toList());
+			if (admins.isEmpty()) {
+				throw IndentException.badRequest("toUserID " + toUserId + " is not an admin above you");
+			}
+		}
+		Set<Integer> aboveStores = new LinkedHashSet<>();
+		for (Map<String, Object> a : admins) {
+			for (Map<String, Object> s : (List<Map<String, Object>>) a.getOrDefault("stores", new ArrayList<>())) {
+				aboveStores.add((Integer) s.get("facilityID"));
+			}
+		}
+		Object[] f = lookup.findFacility(fromFacilityId);
+		if (f == null) {
+			throw IndentException.badRequest("Store " + fromFacilityId + " is not active");
+		}
+		Integer to = toFacilityId;
+		if (to != null) {
+			if (!aboveStores.contains(to)) {
+				throw IndentException.badRequest("toFacilityId " + to + " is not a store of the admin above you");
+			}
+		} else {
+			Integer parent = IndentLookupDao.toInt(f[3]);
+			to = parent != null ? parent : aboveStores.size() == 1 ? aboveStores.iterator().next() : null;
+		}
+		String type = (String) h.get("adminPermissionType");
+		String level = adminLevel(type);
+		StoreContext ctx = new StoreContext();
+		ctx.userId = userId;
+		List<Map<String, Object>> locations = (List<Map<String, Object>>) h.getOrDefault("locations", new ArrayList<>());
+		ctx.usrMappingId = locations.isEmpty() ? null : (Integer) locations.get(0).get("uSRMappingID");
+		ctx.facilityId = fromFacilityId;
+		ctx.facilityName = (String) f[1];
+		ctx.facilityCode = (String) f[2];
+		ctx.parentFacilityId = to;
+		ctx.providerServiceMapId = f[4] != null ? IndentLookupDao.toInt(f[4])
+				: locations.isEmpty() ? null : (Integer) locations.get(0).get("providerServiceMapID");
+		ctx.roleId = 11;
+		ctx.roleName = type == null || type.isBlank() ? "National Admin" : type.trim();
+		ctx.roles.add(ctx.roleName);
+		ctx.storeManagerId = userId;
+		ctx.storeManagerName = lookup.findUserFullName(userId);
+		boolean national = "national".equals(level);
+		ctx.requester = !national;
+		ctx.approver = !"block".equals(level);
+		ctx.canViewPrice = national || priceRoles.contains(ctx.roleId, ctx.roleName);
+		ctx.globalViewer = national;
+		return ctx;
+	}
+
+	/**
+	 * Store IDs of the user in GET /indent/adminHierarchy (the stores an admin may raise
+	 * indents from). Empty when the user has no admin hierarchy.
+	 */
+	@SuppressWarnings("unchecked")
+	public Set<Integer> hierarchyStoreIds(Integer userId, Integer serviceId) {
+		Set<Integer> out = new LinkedHashSet<>();
+		try {
+			Map<String, Object> h = hierarchy.getIndentHierarchy(userId, serviceId);
+			for (Map<String, Object> s : (List<Map<String, Object>>) h.getOrDefault("stores", new ArrayList<>())) {
+				Object id = s.get("facilityID");
+				if (id instanceof Number) {
+					out.add(((Number) id).intValue());
+				}
+			}
+		} catch (RuntimeException e) {
+			LOG.debug("No admin hierarchy stores for user " + userId + ": " + e.getMessage());
+		}
+		return out;
 	}
 
 	@PostConstruct
@@ -207,6 +322,47 @@ public class IndentAccess {
 	}
 
 	/**
+	 * Store of the user under one service line / state (providerServiceMapID chosen on the
+	 * Stock screens: Serviceline -> State). Store mapping of that PSM first, else the admin
+	 * store of a Provider Admin mapping of that PSM. One store is required.
+	 */
+	public StoreContext resolveStoreForPsm(Integer userId, Integer providerServiceMapId) {
+		if (userId == null) {
+			throw new IndentException(IndentException.UNAUTHORIZED, "Unable to identify the logged-in user");
+		}
+		String name = lookup.findUserFullName(userId);
+		List<StoreContext> found = new ArrayList<>();
+		Set<Integer> facilities = new LinkedHashSet<>();
+		for (Object[] row : lookup.findUserStoreMappingsByPsm(userId, providerServiceMapId)) {
+			StoreContext ctx = buildContext(userId, row, name);
+			if (ctx != null && facilities.add(ctx.facilityId)) {
+				found.add(ctx);
+			}
+		}
+		if (found.isEmpty()) {
+			for (Object[] r : lookup.findAdminStoreMappings(userId)) {
+				if (providerServiceMapId.equals(IndentLookupDao.toInt(r[2]))) {
+					for (StoreContext ctx : resolveAdminStores(userId, IndentLookupDao.toInt(r[0]))) {
+						if (facilities.add(ctx.facilityId)) {
+							ctx.providerServiceMapId = providerServiceMapId;
+							found.add(ctx);
+						}
+					}
+				}
+			}
+		}
+		if (found.isEmpty()) {
+			throw IndentException.forbidden("No store of this service line is mapped to the logged-in user "
+					+ "(providerServiceMapID " + providerServiceMapId + ")");
+		}
+		if (found.size() > 1) {
+			throw IndentException.badRequest("More than one store is mapped to you for this service line; send "
+					+ "usrMappingID to choose one");
+		}
+		return found.get(0);
+	}
+
+	/**
 	 * Every Inventory store mapping of the user (for the UI store switcher). Each
 	 * entry carries that mapping's role and flags; mappings to inactive stores are skipped.
 	 */
@@ -247,7 +403,8 @@ public class IndentAccess {
 			String location = level + ":" + ("block".equals(level) ? r[7]
 					: "district".equals(level) ? r[6] : "state".equals(level) ? r[5] : "");
 			Integer facilityId = IndentLookupDao.toInt(r[1]);
-			// several stores at one location: the lowest FacilityID is used (same rule as the transfer API)
+			// several stores at one location: the first one is used (typed store of the level first,
+			// then the lowest FacilityID; see findAdminStoreMappings)
 			Integer chosen = facilityOfLocation.putIfAbsent(location, facilityId);
 			if (chosen != null && !chosen.equals(facilityId)) {
 				continue;
@@ -375,7 +532,8 @@ public class IndentAccess {
 	public void requireRequester(StoreContext ctx, String what) {
 		if (!ctx.requester) {
 			throw IndentException.forbidden("Your role (" + roleText(ctx) + ") cannot " + what
-					+ ". Only a Block / TU Store User or a District / State Store Manager can.");
+					+ ". Only a Block / TU Store User, a District / State Store Manager or a Block / District / "
+					+ "State Admin can.");
 		}
 		if (ctx.parentFacilityId == null) {
 			throw IndentException.forbidden(ctx.facilityName + " has no store above it, so it cannot " + what + ".");
@@ -394,8 +552,82 @@ public class IndentAccess {
 	 * Store IDs the caller may see in the register, or null for "all stores"
 	 * (global role, or caller sits at the top-level store).
 	 */
+	/**
+	 * The caller's admin-hierarchy stores (narrowed by serviceId, and to onlyStore when sent)
+	 * plus every store under them (m_facility.ParentFacilityID tree).
+	 */
+	public Set<Integer> hierarchyScope(Integer userId, Integer serviceId, Integer onlyStore) {
+		Set<Integer> roots = hierarchyStoreIds(userId, serviceId);
+		if (onlyStore != null) {
+			roots.retainAll(Set.of(onlyStore));
+		}
+		Set<Integer> out = new LinkedHashSet<>();
+		for (Integer id : roots) {
+			out.add(id);
+			out.addAll(lookup.findSelfAndDescendantFacilityIds(id));
+		}
+		return out;
+	}
+
+	/** Result of {@link #registerScopeFor}: all = true means every store (global role / top store). */
+	public static class Scope {
+		public boolean all;
+		public List<Integer> storeIds = new ArrayList<>();
+		/** For the PDF title, e.g. "Darrang District Store and below". */
+		public String label;
+		/** The caller's own stores (mapping + adminHierarchy): their indents ignore the location filter. */
+		public List<Integer> ownStores = new ArrayList<>();
+	}
+
+	/**
+	 * Register scope (API 20 / 21): the Inventory mapping store and below (or all stores for a
+	 * global role / top store) plus the admin-hierarchy stores and below, narrowed by serviceId.
+	 * The register also shows indents raised to the caller (ToUserID), so a caller with no
+	 * store gets an empty scope (only those indents) instead of 403.
+	 */
+	public Scope registerScopeFor(Integer userId, Integer usrMappingId, Integer serviceId) {
+		Scope s = new Scope();
+		Set<Integer> ids = new LinkedHashSet<>();
+		IndentException mappingError = null;
+		List<String> names = new ArrayList<>();
+		try {
+			StoreContext ctx = resolveViewer(userId, usrMappingId);
+			List<Integer> mapped = registerScope(ctx);
+			if (mapped == null) {
+				s.all = true;
+				s.label = ctx.facilityName == null ? "All stores" : ctx.facilityName + " (all stores)";
+				return s;
+			}
+			ids.addAll(mapped);
+			names.add(ctx.facilityName);
+			s.ownStores.add(ctx.facilityId);
+		} catch (IndentException e) {
+			if (e.getStatusCode() != IndentException.FORBIDDEN) {
+				throw e;
+			}
+			mappingError = e;
+		}
+		Set<Integer> roots = hierarchyStoreIds(userId, serviceId);
+		s.ownStores.addAll(roots);
+		ids.addAll(hierarchyScope(userId, serviceId, null));
+		names.addAll(lookup.findFacilityNames(roots).values());
+		names.removeIf(java.util.Objects::isNull);
+		s.label = names.isEmpty() ? "Indents raised to you" : String.join(", ", names) + " and below";
+		if (ids.isEmpty() && mappingError != null) {
+			LOG.debug("Register: no store for user " + userId + " (" + mappingError.getMessage()
+					+ "); showing indents raised to them only");
+		}
+		s.storeIds.addAll(ids);
+		return s;
+	}
+
 	public List<Integer> registerScope(StoreContext ctx) {
-		if (ctx.globalViewer || ctx.facilityId == null || ctx.parentFacilityId == null) {
+		if (ctx.globalViewer || ctx.facilityId == null) {
+			return null;
+		}
+		// only the National store (no parent AND no state) sees all stores; a Block / District
+		// store whose parent is not set yet sees itself and below, not the whole country
+		if (ctx.parentFacilityId == null && lookup.findFacilityStateId(ctx.facilityId) == null) {
 			return null;
 		}
 		List<Integer> ids = lookup.findSelfAndDescendantFacilityIds(ctx.facilityId);

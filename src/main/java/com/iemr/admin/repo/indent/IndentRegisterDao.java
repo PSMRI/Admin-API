@@ -26,6 +26,7 @@ import java.sql.Timestamp;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -59,13 +60,30 @@ public class IndentRegisterDao {
 	public static class Criteria {
 		/** Visible stores (From or To); null = all. */
 		public Collection<Integer> scope;
+		/** With scope: indents raised to this user (ToUserID) are visible too. */
+		public Integer orToUserId;
+		/**
+		 * forApproval: indents raised to one of these stores OR to approverUserId (ToUserID).
+		 * Both null = not used; empty stores and null user = no match.
+		 */
+		public Collection<Integer> approverStores;
+		public Integer approverUserId;
 		/** Drafts: true = only Drafts of draftOwner are visible; false = never. */
 		public boolean includeOwnDrafts;
 		public Integer draftOwner;
+		/** raised: fromFacilityIn holds only the caller's own stores, so their Drafts are visible. */
+		public boolean draftsOfFromStores;
 		public Integer fromFacilityId;
 		public Integer toFacilityId;
 		/** Requesting store must be one of these (location filter); empty list = no match. */
 		public Collection<Integer> fromFacilityIn;
+		/**
+		 * Register location filter on the requesting store; indents raised to orToUserId are
+		 * always kept (they are the caller's own, whatever the location). Empty = only those.
+		 */
+		public Collection<Integer> locationFromIn;
+		/** With locationFromIn: indents raised from these stores (the caller's own) are always kept. */
+		public Collection<Integer> ownFromIn;
 		public String indentType;
 		public Collection<String> statuses;
 		public Date dateFrom;
@@ -185,13 +203,21 @@ public class IndentRegisterDao {
 	private String where(Criteria c, Map<String, Object> p, boolean withStatusFilter) {
 		StringBuilder w = new StringBuilder(" WHERE i.deleted = false");
 		if (c.scope != null) {
-			w.append(" AND (i.fromFacilityId IN :scope OR i.toFacilityId IN :scope)");
-			p.put("scope", c.scope);
+			String toMe = c.orToUserId == null ? "" : " OR i.toUserId = :me";
+			if (c.orToUserId != null) {
+				p.put("me", c.orToUserId);
+			}
+			if (c.scope.isEmpty()) {
+				w.append(c.orToUserId == null ? " AND 1 = 0" : " AND (i.toUserId = :me)");
+			} else {
+				w.append(" AND (i.fromFacilityId IN :scope OR i.toFacilityId IN :scope" + toMe + ")");
+				p.put("scope", c.scope);
+			}
 		}
 		if (c.includeOwnDrafts && c.draftOwner != null) {
 			w.append(" AND (i.status <> 'Draft' OR i.fromFacilityId = :own)");
 			p.put("own", c.draftOwner);
-		} else {
+		} else if (!(c.draftsOfFromStores && c.fromFacilityIn != null)) {
 			w.append(" AND i.status <> 'Draft'");
 		}
 		if (c.fromFacilityId != null) {
@@ -201,6 +227,34 @@ public class IndentRegisterDao {
 		if (c.toFacilityId != null) {
 			w.append(" AND i.toFacilityId = :to");
 			p.put("to", c.toFacilityId);
+		}
+		if (c.approverStores != null || c.approverUserId != null) {
+			List<String> or = new ArrayList<>();
+			if (c.approverStores != null && !c.approverStores.isEmpty()) {
+				or.add("i.toFacilityId IN :apStores");
+				p.put("apStores", c.approverStores);
+			}
+			if (c.approverUserId != null) {
+				or.add("i.toUserId = :apUser");
+				p.put("apUser", c.approverUserId);
+			}
+			w.append(or.isEmpty() ? " AND 1 = 0" : " AND (" + String.join(" OR ", or) + ")");
+		}
+		if (c.locationFromIn != null) {
+			List<String> or = new ArrayList<>();
+			if (!c.locationFromIn.isEmpty()) {
+				or.add("i.fromFacilityId IN :locIn");
+				p.put("locIn", c.locationFromIn);
+			}
+			if (c.orToUserId != null) {
+				or.add("i.toUserId = :me");
+				p.put("me", c.orToUserId);
+			}
+			if (c.ownFromIn != null && !c.ownFromIn.isEmpty()) {
+				or.add("i.fromFacilityId IN :ownFrom");
+				p.put("ownFrom", c.ownFromIn);
+			}
+			w.append(or.isEmpty() ? " AND 1 = 0" : " AND (" + String.join(" OR ", or) + ")");
 		}
 		if (c.fromFacilityIn != null) {
 			if (c.fromFacilityIn.isEmpty()) {

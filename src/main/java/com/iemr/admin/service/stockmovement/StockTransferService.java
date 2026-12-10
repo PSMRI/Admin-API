@@ -126,8 +126,16 @@ public class StockTransferService {
 			support.requireItemOfClass(itemInfo, itemId, itemClass);
 			Integer qty = requireInt(i, "quantity");
 			BigDecimal unitCost = decimal(i, "unitCost");
+			BigDecimal lineAmount = decimal(i, "lineAmount");
 			if (qty <= 0) {
 				throw StockException.invalid("Quantity must be greater than zero for " + itemInfo.get(itemId)[0]);
+			}
+			if (lineAmount != null) {
+				// E3: the UI may send the line amount; per-item cost = line amount / quantity
+				if (lineAmount.signum() < 0) {
+					throw StockException.invalid("lineAmount must be zero or more for " + itemInfo.get(itemId)[0]);
+				}
+				unitCost = lineAmount.divide(BigDecimal.valueOf(qty), 4, java.math.RoundingMode.HALF_UP);
 			}
 			if (unitCost == null || unitCost.signum() < 0) {
 				throw StockException.invalid("unitCost must be zero or more for " + itemInfo.get(itemId)[0]);
@@ -145,10 +153,12 @@ public class StockTransferService {
 			line.setItemId(itemId);
 			line.setQuantity(qty);
 			line.setPerItemCost(unitCost);
+			line.setLineAmount(lineAmount);
 			line.setBatchNo(batchNo);
 			line.setExpiryDate(expiry);
 			lines.add(line);
-			total = total.add(unitCost.multiply(BigDecimal.valueOf(qty)));
+			// E3: each line rounded to 2 decimals, as stored
+			total = total.add(money(lineAmount != null ? lineAmount : unitCost.multiply(BigDecimal.valueOf(qty))));
 		}
 		req.setLines(lines);
 
@@ -476,21 +486,21 @@ public class StockTransferService {
 				throw StockException.invalid("Block / TU " + blockId + " is not in district " + districtId);
 			}
 		}
-		Object store;
-		if (blockId != null) {
-			store = single("SELECT MIN(f.FacilityID) FROM m_facility f WHERE f.BlockID = :id "
-					+ "AND (f.Deleted IS NULL OR f.Deleted = 0)", blockId);
-		} else if (districtId != null) {
-			store = single("SELECT MIN(f.FacilityID) FROM m_facility f WHERE f.DistrictID = :id AND f.BlockID IS NULL "
-					+ "AND (f.Deleted IS NULL OR f.Deleted = 0)", districtId);
-		} else {
-			store = single("SELECT MIN(f.FacilityID) FROM m_facility f WHERE f.StateID = :id AND f.DistrictID IS NULL "
-					+ "AND f.BlockID IS NULL AND (f.Deleted IS NULL OR f.Deleted = 0)", stateId);
+		// the store of the deepest location sent; level from the facility type (State / District /
+		// Block Store) or, when the type does not say, from the location columns
+		String level = blockId != null ? StockContext.BLOCK
+				: districtId != null ? StockContext.DISTRICT : StockContext.STATE;
+		// M2: only stores of the sender's service line (MMU, StopTB ...)
+		Object[] service = support.serviceOf(ctx.providerServiceMapId);
+		Integer serviceId = service == null ? null : toInt(service[0]);
+		List<Object[]> stores = support.storesAt(level, stateId, districtId, blockId, ctx.storeId, serviceId);
+		if (stores.isEmpty()) {
+			String place = support.locationName(stateId, districtId, blockId);
+			throw StockException.invalid(place + " has no active " + (service == null ? "" : service[1] + " ")
+					+ level + " store. Create one with facility type '" + level.replace("/TU", "") + " Store'"
+					+ (service == null ? "" : " and map it to the " + service[1] + " service line") + ".");
 		}
-		if (store == null) {
-			throw StockException.invalid("The destination location has no active Inventory store");
-		}
-		return toInt(store);
+		return toInt(stores.get(0)[0]);
 	}
 
 	/* TR3 inventory/transfer/list */
@@ -567,6 +577,67 @@ public class StockTransferService {
 			items.add(m);
 		}
 		return page(items, ((Number) count.getSingleResult()).longValue());
+	}
+
+	/*
+	 * RC6 inventory/receipt/getByTransfer (R1): the receipts of a transfer, oldest first, with
+	 * received / damaged / short quantity per line. Same callers as TR4; no price fields.
+	 */
+	@Transactional(readOnly = true)
+	@SuppressWarnings("unchecked")
+	public Map<String, Object> getReceiptsByTransfer(StockContext ctx, JsonObject body) {
+		Integer id = requireInt(body, "transferID");
+		Object[] h = transferHeader(id);
+		Integer from = toInt(h[4]);
+		Integer to = toInt(h[5]);
+		if (!ctx.globalViewer && !(ctx.hasStore() && (ctx.storeId.equals(from) || ctx.storeId.equals(to)))) {
+			throw StockException.forbidden("This transfer belongs to other stores");
+		}
+		List<Object[]> receipts = em.createNativeQuery("SELECT m.MovementID, m.MovementNumber, m.MovementDate, "
+				+ "m.CreatedBy, m.EntryMethod, m.DocumentID, TRIM(CONCAT(COALESCE(u.FirstName, ''), ' ', "
+				+ "COALESCE(u.LastName, ''))) FROM t_inventory_movement m "
+				+ "LEFT JOIN m_user u ON u.UserName = m.CreatedBy AND (u.Deleted IS NULL OR u.Deleted = 0) "
+				+ "WHERE m.MovementType = 'RECEIPT' AND m.AgainstMovementID = :t AND m.Deleted = 0 "
+				+ "ORDER BY m.MovementDate, m.MovementID").setParameter("t", id).getResultList();
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (Object[] r : receipts) {
+			Integer receiptId = toInt(r[0]);
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("receiptID", receiptId);
+			m.put("receiptNo", r[1]);
+			m.put("receiptDate", dateStr(r[2]));
+			String name = r[6] == null ? "" : r[6].toString().trim();
+			m.put("receivedBy", name.isEmpty() ? r[3] : name);
+			m.put("entryMethod", r[4]);
+			m.put("documentID", r[5] == null ? null : toInt(r[5]));
+			List<Map<String, Object>> items = new ArrayList<>();
+			for (Object[] l : (List<Object[]>) em.createNativeQuery("SELECT l.AgainstMovementLineID, i.ItemName, "
+					+ "l.BatchNo, l.TransferredQuantity, l.ActualQuantity, l.DamagedQuantity, l.DiscrepancyReason, "
+					+ "l.Remarks FROM t_inventory_movement_line l LEFT JOIN m_item i ON i.ItemID = l.ItemID "
+					+ "WHERE l.MovementID = :r AND l.Deleted = 0 ORDER BY l.MovementLineID").setParameter("r", receiptId)
+					.getResultList()) {
+				int transferred = toIntOrZero(l[3]);
+				int actual = toIntOrZero(l[4]);
+				int damaged = toIntOrZero(l[5]);
+				Map<String, Object> x = new LinkedHashMap<>();
+				x.put("transferItemID", toInt(l[0]));
+				x.put("itemName", l[1] == null ? null : l[1].toString().trim());
+				x.put("batchNo", l[2]);
+				x.put("transferredQty", transferred);
+				x.put("actualQty", actual);
+				x.put("damagedQty", damaged);
+				x.put("shortQty", Math.max(0, transferred - actual - damaged));
+				x.put("reason", l[6]);
+				x.put("damageRemarks", l[7]);
+				items.add(x);
+			}
+			m.put("items", items);
+			out.add(m);
+		}
+		Map<String, Object> res = new LinkedHashMap<>();
+		res.put("transferID", id);
+		res.put("receipts", out);
+		return res;
 	}
 
 	/* TR4 inventory/transfer/getReceipt: everything to print the Transfer Receipt */

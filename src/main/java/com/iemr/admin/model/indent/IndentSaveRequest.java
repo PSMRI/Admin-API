@@ -27,8 +27,10 @@ import java.util.List;
 import lombok.Data;
 
 /**
- * Create / update an indent. Indent No., Indent Date, From Store and To Store
- * are always derived by the server and are ignored if sent.
+ * Create / update an indent. Indent No. and Indent Date are always derived by the server.
+ * From / To Store: sent by admins as fromFacilityId / toFacilityId / toUserID (the stores
+ * and admins of GET /indent/adminHierarchy, checked again here); when fromFacilityId is not
+ * sent, both are derived from the user's Inventory store mapping.
  */
 @Data
 public class IndentSaveRequest {
@@ -38,6 +40,18 @@ public class IndentSaveRequest {
 
 	/** Needed only when the user has more than one Inventory store mapping. */
 	private Integer usrMappingId;
+
+	/** Service of the admin's mapping (narrows the admin hierarchy). Optional. */
+	private Integer serviceID;
+
+	/** Requesting store: one of the user's stores in /indent/adminHierarchy. */
+	private Integer fromFacilityId;
+
+	/** Supplying store: a store of the admin above (raiseIndentTo). Default: ParentFacilityID of the From store. */
+	private Integer toFacilityId;
+
+	/** Admin above who gets the indent (raiseIndentTo.admins). Optional. */
+	private Integer toUserID;
 
 	/** CONSUMABLES_MEDICINES or ASSETS. */
 	private String indentType;
@@ -55,7 +69,7 @@ public class IndentSaveRequest {
 		private Integer itemId;
 		/** Mandatory when indentType = ASSETS. */
 		private Integer assetCategoryId;
-		/** Mandatory when indentType = ASSETS (from Asset Entry models). */
+		/** Optional when indentType = ASSETS (model from Asset Entry). */
 		private String assetModel;
 		/** Mandatory, whole number greater than zero. */
 		private BigDecimal requestedQty;
