@@ -196,8 +196,9 @@ public class NikshayPhaseRunService {
 			}
 		}
 		NikshayPhaseRun run = new NikshayPhaseRun(context);
+		long started = System.currentTimeMillis();
 		logger.info("{} run {} started by {} ({})", phase, context.getJobRunId(), context.getTriggeredBy(),
-				benRegIds == null ? "waiting beneficiaries" : benRegIds.size() + " given beneficiaries");
+				benRegIds == null ? "waiting beneficiaries, limit " + limit : benRegIds.size() + " given beneficiaries");
 		try {
 			switch (phase) {
 				case ENROLMENT:
@@ -226,7 +227,8 @@ public class NikshayPhaseRunService {
 				logger.error("Could not write {} Ni-kshay history log entries", run.getLogEntries().size(), e);
 			}
 		}
-		logger.info("{} run {} finished: {} beneficiaries failed", phase, context.getJobRunId(),
+		logger.info("{} run {} finished in {} ms: picked {}, failed {}", phase, context.getJobRunId(),
+				System.currentTimeMillis() - started, run.getPickedBenRegIds().size(),
 				run.getErroredBeneficiaries().size());
 		return run;
 	}

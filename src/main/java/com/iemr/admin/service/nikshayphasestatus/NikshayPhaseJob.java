@@ -98,6 +98,7 @@ public class NikshayPhaseJob {
 		logger.info("Ni-kshay job {} started by {}", context.getJobRunId(), context.getTriggeredBy());
 		NikshayJobRunSummary summary = new NikshayJobRunSummary();
 		int uploadPass = 0;
+		long jobStarted = System.currentTimeMillis();
 		for (NikshayPhase phase : PHASE_ORDER) {
 			// The first X-ray and TrueNat passes use the batch size. The passes after
 			// contacts upload every waiting contact, and transfer sends everyone ready.
@@ -108,12 +109,15 @@ public class NikshayPhaseJob {
 				contactFollowUp = phase == NikshayPhase.TRANSFER_OUT;
 			}
 			NikshayPhaseMetrics metrics;
+			long phaseStarted = System.currentTimeMillis();
 			try {
 				metrics = contactFollowUp
 						? phaseRunService.runInJob(phase, CONTACT_FOLLOW_UP_LIMIT,
 								phase == NikshayPhase.TRANSFER_OUT ? null : "CONTACT", context)
 						: phaseRunService.runInJob(phase, context);
-				logger.info("Ni-kshay job: {} done, {} beneficiaries failed", phase, metrics.getFailed());
+				logger.info("Ni-kshay job: {} {} in {} ms, picked {}, succeeded {}, failed {}, not applicable {}, waiting {}",
+						phase, metrics.getResult(), System.currentTimeMillis() - phaseStarted, metrics.getPicked(),
+						metrics.getSucceeded(), metrics.getFailed(), metrics.getNotApplicable(), metrics.getWaiting());
 			} catch (IllegalStateException e) {
 				// Already running (a manual push): the next run picks it up
 				logger.info("Ni-kshay job: {} skipped: {}", phase, e.getMessage());
@@ -128,9 +132,9 @@ public class NikshayPhaseJob {
 			summary.add(metrics);
 		}
 		summary.finish();
-		logger.info("Ni-kshay job {} finished: picked {}, succeeded {}, failed {}, not applicable {}, waiting {}",
-				context.getJobRunId(), summary.getPicked(), summary.getSucceeded(), summary.getFailed(),
-				summary.getNotApplicable(), summary.getWaiting());
+		logger.info("Ni-kshay job {} finished in {} ms: picked {}, succeeded {}, failed {}, not applicable {}, waiting {}",
+				context.getJobRunId(), System.currentTimeMillis() - jobStarted, summary.getPicked(),
+				summary.getSucceeded(), summary.getFailed(), summary.getNotApplicable(), summary.getWaiting());
 		return phaseRunService.saveSummary(context, summary);
 	}
 }
