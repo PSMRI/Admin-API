@@ -322,6 +322,47 @@ public class IndentAccess {
 	}
 
 	/**
+	 * Store of the user under one service line / state (providerServiceMapID chosen on the
+	 * Stock screens: Serviceline -> State). Store mapping of that PSM first, else the admin
+	 * store of a Provider Admin mapping of that PSM. One store is required.
+	 */
+	public StoreContext resolveStoreForPsm(Integer userId, Integer providerServiceMapId) {
+		if (userId == null) {
+			throw new IndentException(IndentException.UNAUTHORIZED, "Unable to identify the logged-in user");
+		}
+		String name = lookup.findUserFullName(userId);
+		List<StoreContext> found = new ArrayList<>();
+		Set<Integer> facilities = new LinkedHashSet<>();
+		for (Object[] row : lookup.findUserStoreMappingsByPsm(userId, providerServiceMapId)) {
+			StoreContext ctx = buildContext(userId, row, name);
+			if (ctx != null && facilities.add(ctx.facilityId)) {
+				found.add(ctx);
+			}
+		}
+		if (found.isEmpty()) {
+			for (Object[] r : lookup.findAdminStoreMappings(userId)) {
+				if (providerServiceMapId.equals(IndentLookupDao.toInt(r[2]))) {
+					for (StoreContext ctx : resolveAdminStores(userId, IndentLookupDao.toInt(r[0]))) {
+						if (facilities.add(ctx.facilityId)) {
+							ctx.providerServiceMapId = providerServiceMapId;
+							found.add(ctx);
+						}
+					}
+				}
+			}
+		}
+		if (found.isEmpty()) {
+			throw IndentException.forbidden("No store of this service line is mapped to the logged-in user "
+					+ "(providerServiceMapID " + providerServiceMapId + ")");
+		}
+		if (found.size() > 1) {
+			throw IndentException.badRequest("More than one store is mapped to you for this service line; send "
+					+ "usrMappingID to choose one");
+		}
+		return found.get(0);
+	}
+
+	/**
 	 * Every Inventory store mapping of the user (for the UI store switcher). Each
 	 * entry carries that mapping's role and flags; mappings to inactive stores are skipped.
 	 */

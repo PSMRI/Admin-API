@@ -150,8 +150,11 @@ public class StockEntryServiceImpl implements StockEntryService {
 				throw new IllegalArgumentException("Batch number and a future expiry date are required for medicines");
 			}
 
+			// E3: line amount from the unrounded per-item cost (100 / 3 = 33.3333 x 3 = 100.00), or the
+			// line amount sent; per-item cost stored to 2 decimals
 			BigDecimal perItemCost = lineRequest.getPerItemCost().setScale(2, RoundingMode.HALF_UP);
-			BigDecimal lineAmount = perItemCost.multiply(BigDecimal.valueOf(lineRequest.getQuantity()))
+			BigDecimal lineAmount = (lineRequest.getLineAmount() != null ? lineRequest.getLineAmount()
+					: lineRequest.getPerItemCost().multiply(BigDecimal.valueOf(lineRequest.getQuantity())))
 					.setScale(2, RoundingMode.HALF_UP);
 
 			StockInvoiceLine invoiceLine = new StockInvoiceLine();

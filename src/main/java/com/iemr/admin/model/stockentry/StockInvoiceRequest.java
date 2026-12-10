@@ -54,6 +54,10 @@ public class StockInvoiceRequest {
 		public void setQuantity(Integer quantity) { this.quantity = quantity; }
 		public BigDecimal getPerItemCost() { return perItemCost; }
 		public void setPerItemCost(BigDecimal perItemCost) { this.perItemCost = perItemCost; }
+		/** Optional line amount (E3); when set it is stored as is, rounded to 2 decimals. */
+		private BigDecimal lineAmount;
+		public BigDecimal getLineAmount() { return lineAmount; }
+		public void setLineAmount(BigDecimal lineAmount) { this.lineAmount = lineAmount; }
 		public String getBatchNo() { return batchNo; }
 		public void setBatchNo(String batchNo) { this.batchNo = batchNo; }
 		public Date getExpiryDate() { return expiryDate; }

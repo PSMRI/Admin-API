@@ -57,7 +57,9 @@ public class IndentLookupDao {
 	 */
 	@SuppressWarnings("unchecked")
 	public List<Object[]> findUserStoreMappings(Integer userId, Integer usrMappingId, String serviceLine) {
-		boolean bySvc = serviceLine != null && !serviceLine.isBlank();
+		// a mapping named explicitly (usrMappingId) is used whatever its service line: stock is held
+		// per service line (MMU, StopTB ...), and the UI sends the mapping of the chosen one
+		boolean bySvc = usrMappingId == null && serviceLine != null && !serviceLine.isBlank();
 		StringBuilder sql = new StringBuilder("SELECT usr.USRMappingID, usr.FacilityID, usr.ProviderServiceMapID, "
 				+ "usr.RoleID, r.RoleName FROM m_UserServiceRoleMapping usr LEFT JOIN m_role r ON r.RoleID = usr.RoleID ");
 		if (bySvc) {
@@ -81,6 +83,20 @@ public class IndentLookupDao {
 			q.setParameter("usrMappingId", usrMappingId);
 		}
 		return q.getResultList();
+	}
+
+	/**
+	 * Store mappings of a user under one service line / state (ProviderServiceMapID), any
+	 * service. Rows as {@link #findUserStoreMappings}.
+	 */
+	@SuppressWarnings("unchecked")
+	public List<Object[]> findUserStoreMappingsByPsm(Integer userId, Integer providerServiceMapId) {
+		return em.createNativeQuery("SELECT usr.USRMappingID, usr.FacilityID, usr.ProviderServiceMapID, "
+				+ "usr.RoleID, r.RoleName FROM m_UserServiceRoleMapping usr LEFT JOIN m_role r ON r.RoleID = usr.RoleID "
+				+ "WHERE usr.UserID = :u AND usr.Deleted = 0 AND usr.FacilityID IS NOT NULL "
+				+ "AND usr.ProviderServiceMapID = :psm AND (r.Deleted IS NULL OR r.Deleted = 0) "
+				+ "ORDER BY usr.USRMappingID").setParameter("u", userId).setParameter("psm", providerServiceMapId)
+				.getResultList();
 	}
 
 	/**
@@ -274,6 +290,21 @@ public class IndentLookupDao {
 		return out;
 	}
 
+	/** facilityId -> [StateID, DistrictID, BlockID]. */
+	@SuppressWarnings("unchecked")
+	public Map<Integer, Integer[]> findFacilityLocationIds(Collection<Integer> facilityIds) {
+		Map<Integer, Integer[]> out = new HashMap<>();
+		if (facilityIds == null || facilityIds.isEmpty()) {
+			return out;
+		}
+		List<Object[]> rows = em.createNativeQuery("SELECT f.FacilityID, f.StateID, f.DistrictID, f.BlockID "
+				+ "FROM m_facility f WHERE f.FacilityID IN (:ids)").setParameter("ids", facilityIds).getResultList();
+		for (Object[] r : rows) {
+			out.put(toInt(r[0]), new Integer[] { toInt(r[1]), toInt(r[2]), toInt(r[3]) });
+		}
+		return out;
+	}
+
 	/** Stores located in a state / district / block (any combination). */
 	@SuppressWarnings("unchecked")
 	public List<Integer> findFacilityIdsByLocation(Integer stateId, Integer districtId, Integer blockId) {
@@ -449,7 +480,7 @@ public class IndentLookupDao {
 	public List<Object[]> searchItemsForStore(Integer facilityId, Collection<Integer> providerServiceMapIds,
 			Boolean isMedical, Integer itemCategoryId, String search) {
 		boolean byPsm = providerServiceMapIds != null && !providerServiceMapIds.isEmpty();
-		StringBuilder sql = new StringBuilder("SELECT i.ItemID, i.ItemName, i.ItemCode, i.IsMedical, "
+		StringBuilder sql = new StringBuilder("SELECT i.ItemID, TRIM(i.ItemName), TRIM(i.ItemCode), i.IsMedical, "
 				+ "i.ItemCategoryID, c.ItemCategoryName, "
 				+ "(SELECT COALESCE(SUM(s.QuantityInHand), 0) FROM t_itemstockentry s WHERE s.FacilityID = :f "
 				+ "  AND s.ItemID = i.ItemID AND (s.Deleted IS NULL OR s.Deleted = 0) "
@@ -468,9 +499,9 @@ public class IndentLookupDao {
 			sql.append(" AND i.ItemCategoryID = :cat");
 		}
 		if (search != null && !search.isBlank()) {
-			sql.append(" AND (i.ItemName LIKE :q OR i.ItemCode LIKE :q)");
+			sql.append(" AND (TRIM(i.ItemName) LIKE :q OR TRIM(i.ItemCode) LIKE :q)");
 		}
-		sql.append(" ORDER BY i.ItemName LIMIT 500");
+		sql.append(" ORDER BY TRIM(i.ItemName), i.ItemID LIMIT 500");
 
 		Query q = em.createNativeQuery(sql.toString()).setParameter("f", facilityId);
 		if (byPsm) {

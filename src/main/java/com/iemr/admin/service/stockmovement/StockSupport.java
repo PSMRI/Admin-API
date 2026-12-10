@@ -79,9 +79,30 @@ public class StockSupport {
 	/* User / store context */
 	/* ================================================================== */
 
+	private StoreContext storeForPsm(Integer userId, Integer psm, boolean viewerAllowed) {
+		try {
+			return access.resolveStoreForPsm(userId, psm);
+		} catch (IndentException e) {
+			if (!viewerAllowed || e.getStatusCode() != IndentException.FORBIDDEN) {
+				throw e;
+			}
+			// global roles (Super Admin ...) without a store still see the screens
+			StoreContext viewer = access.resolveViewer(userId, null);
+			if (viewer.globalViewer && viewer.facilityId == null) {
+				return viewer;
+			}
+			throw e;
+		}
+	}
+
 	/** Store context of the caller; a store mapping is required. */
 	public StockContext requireStore(HttpServletRequest request, Integer usrMappingId) {
-		StockContext ctx = context(request, usrMappingId, false);
+		return requireStore(request, usrMappingId, null);
+	}
+
+	/** Like {@link #requireStore(HttpServletRequest, Integer)}, choosing the store by service line when no usrMappingId. */
+	public StockContext requireStore(HttpServletRequest request, Integer usrMappingId, Integer providerServiceMapId) {
+		StockContext ctx = context(request, usrMappingId, providerServiceMapId, false);
 		if (!ctx.hasStore()) {
 			throw StockException.forbidden("No Inventory store is mapped to the logged-in user");
 		}
@@ -90,12 +111,32 @@ public class StockSupport {
 
 	/** Context of the caller; global roles (Super Admin etc.) without a store are allowed when viewerAllowed. */
 	public StockContext context(HttpServletRequest request, Integer usrMappingId, boolean viewerAllowed) {
+		return context(request, usrMappingId, null, viewerAllowed);
+	}
+
+	/**
+	 * Context for a store chosen on screen (M1 / M3): usrMappingId names the mapping; without it,
+	 * providerServiceMapId (Serviceline -> State) picks the user's store of that service line.
+	 * When both are sent the mapping must belong to that providerServiceMapId.
+	 */
+	public StockContext context(HttpServletRequest request, Integer usrMappingId, Integer providerServiceMapId,
+			boolean viewerAllowed) {
 		Integer userId;
 		StoreContext store;
 		try {
 			userId = userResolver.userId(request);
-			store = viewerAllowed ? access.resolveViewer(userId, usrMappingId)
-					: access.resolveStore(userId, usrMappingId);
+			if (usrMappingId == null && providerServiceMapId != null) {
+				store = storeForPsm(userId, providerServiceMapId, viewerAllowed);
+			} else {
+				store = viewerAllowed ? access.resolveViewer(userId, usrMappingId)
+						: access.resolveStore(userId, usrMappingId);
+				if (providerServiceMapId != null && store.facilityId != null
+						&& !providerServiceMapId.equals(store.providerServiceMapId)) {
+					throw IndentException.badRequest("The store of usrMappingID " + store.usrMappingId
+							+ " belongs to another service line (providerServiceMapID " + store.providerServiceMapId
+							+ "), not " + providerServiceMapId);
+				}
+			}
 		} catch (IndentException e) {
 			int code = e.getStatusCode() == IndentException.UNAUTHORIZED ? StockException.UNAUTHORIZED
 					: e.getStatusCode() == IndentException.FORBIDDEN ? StockException.FORBIDDEN
@@ -193,9 +234,23 @@ public class StockSupport {
 	 */
 	public List<Object[]> storesAt(String level, Integer stateId, Integer districtId, Integer blockId,
 			Integer preferParent) {
+		return storesAt(level, stateId, districtId, blockId, preferParent, null);
+	}
+
+	/**
+	 * M2: as above, but only stores of a service (m_servicemaster.ServiceID, e.g. StopTB). A store's
+	 * service is that of its own ProviderServiceMapID, else of the user mappings on it; a store
+	 * with neither is kept only when no store of the location has a known service.
+	 */
+	public List<Object[]> storesAt(String level, Integer stateId, Integer districtId, Integer blockId,
+			Integer preferParent, Integer serviceId) {
 		StringBuilder sql = new StringBuilder("SELECT f.FacilityID, f.StateID, f.DistrictID, f.BlockID, "
-				+ "f.ParentFacilityID, t.FacilityTypeName FROM m_facility f "
-				+ "LEFT JOIN m_facilitytype t ON t.FacilityTypeID = f.FacilityTypeID "
+				+ "f.ParentFacilityID, t.FacilityTypeName, fp.ServiceID, "
+				+ "(SELECT GROUP_CONCAT(DISTINCT p2.ServiceID) FROM m_userservicerolemapping u2 "
+				+ " JOIN m_providerservicemapping p2 ON p2.ProviderServiceMapID = u2.ProviderServiceMapID "
+				+ " WHERE u2.FacilityID = f.FacilityID AND u2.Deleted = 0) "
+				+ "FROM m_facility f LEFT JOIN m_facilitytype t ON t.FacilityTypeID = f.FacilityTypeID "
+				+ "LEFT JOIN m_providerservicemapping fp ON fp.ProviderServiceMapID = f.ProviderServiceMapID "
 				+ "WHERE (f.Deleted IS NULL OR f.Deleted = 0)");
 		if (stateId != null) {
 			sql.append(" AND f.StateID = :s");
@@ -243,6 +298,12 @@ public class StockSupport {
 		keys.addAll(byColumns.keySet());
 		for (Integer k : keys) {
 			List<Object[]> c = typed.containsKey(k) ? typed.get(k) : byColumns.get(k);
+			if (serviceId != null) {
+				c = ofService(c, serviceId);
+				if (c.isEmpty()) {
+					continue;
+				}
+			}
 			c.sort((a, b) -> {
 				boolean pa = preferParent != null && preferParent.equals(toInt(a[4]));
 				boolean pb = preferParent != null && preferParent.equals(toInt(b[4]));
@@ -254,6 +315,62 @@ public class StockSupport {
 			out.addAll(c);
 		}
 		return out;
+	}
+
+	/** Stores of the service; stores with no known service count only when none has one. */
+	private static List<Object[]> ofService(List<Object[]> stores, Integer serviceId) {
+		List<Object[]> match = new ArrayList<>();
+		List<Object[]> unknown = new ArrayList<>();
+		boolean anyKnown = false;
+		for (Object[] s : stores) {
+			java.util.Set<Integer> services = new java.util.HashSet<>();
+			if (s[6] != null) {
+				services.add(toInt(s[6]));
+			}
+			if (s[7] != null) {
+				for (String x : s[7].toString().split(",")) {
+					if (!x.isBlank()) {
+						services.add(Integer.valueOf(x.trim()));
+					}
+				}
+			}
+			if (services.isEmpty()) {
+				unknown.add(s);
+			} else {
+				anyKnown = true;
+				if (services.contains(serviceId)) {
+					match.add(s);
+				}
+			}
+		}
+		return !match.isEmpty() ? match : anyKnown ? match : unknown;
+	}
+
+	/** [ServiceID, ServiceName] of a ProviderServiceMapID; null when unknown. */
+	public Object[] serviceOf(Integer providerServiceMapId) {
+		if (providerServiceMapId == null) {
+			return null;
+		}
+		@SuppressWarnings("unchecked")
+		List<Object[]> rows = em.createNativeQuery("SELECT s.ServiceID, s.ServiceName FROM m_providerservicemapping p "
+				+ "JOIN m_servicemaster s ON s.ServiceID = p.ServiceID WHERE p.ProviderServiceMapID = :p")
+				.setParameter("p", providerServiceMapId).getResultList();
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	/** Name of a state / district / block, for messages. */
+	public String locationName(Integer stateId, Integer districtId, Integer blockId) {
+		String sql = blockId != null ? "SELECT BlockName FROM m_districtblock WHERE BlockID = :id"
+				: districtId != null ? "SELECT DistrictName FROM m_district WHERE DistrictID = :id"
+						: "SELECT StateName FROM m_state WHERE StateID = :id";
+		Integer id = blockId != null ? blockId : districtId != null ? districtId : stateId;
+		if (id == null) {
+			return "the destination";
+		}
+		@SuppressWarnings("unchecked")
+		List<Object> rows = em.createNativeQuery(sql).setParameter("id", id).getResultList();
+		return rows.isEmpty() || rows.get(0) == null ? (blockId != null ? "block " : districtId != null ? "district "
+				: "state ") + id : rows.get(0).toString();
 	}
 
 	public void requireLevel(StockContext ctx, String action, String... levels) {
@@ -462,9 +579,27 @@ public class StockSupport {
 
 	/** Batches of an item with stock at the store, ordered by the configured issue method. */
 	@SuppressWarnings("unchecked")
+	/**
+	 * T1: Item Issue Method (m_itemcategory.IssueType, set in Item Issue Method Config) and expiry
+	 * alert days (m_itemcategory.AlertBeforeDays, Expiry Date Alert Config) of an item's category.
+	 * Returns [issueMethod, alertDays]; the inventory.stock.* properties fill what is not set.
+	 */
+	public Object[] issueConfig(Integer itemId) {
+		@SuppressWarnings("unchecked")
+		List<Object[]> rows = em.createNativeQuery("SELECT c.IssueType, c.AlertBeforeDays FROM m_item i "
+				+ "JOIN m_itemcategory c ON c.ItemCategoryID = i.ItemCategoryID WHERE i.ItemID = :i")
+				.setParameter("i", itemId).getResultList();
+		String method = rows.isEmpty() || rows.get(0)[0] == null || rows.get(0)[0].toString().isBlank() ? issueMethod
+				: rows.get(0)[0].toString().trim().toUpperCase(Locale.ROOT);
+		Integer days = rows.isEmpty() || rows.get(0)[1] == null ? nearExpiryDays : toInt(rows.get(0)[1]);
+		return new Object[] { method, days };
+	}
+
 	public List<Object[]> batches(Integer facilityId, Integer itemId) {
-		String order = "FIFO".equalsIgnoreCase(issueMethod) ? "MIN(s.ItemStockEntryID)"
-				: "MIN(s.ExpiryDate) IS NULL, MIN(s.ExpiryDate), MIN(s.ItemStockEntryID)";
+		String method = (String) issueConfig(itemId)[0];
+		String order = "FIFO".equalsIgnoreCase(method) ? "MIN(s.ItemStockEntryID)"
+				: "LIFO".equalsIgnoreCase(method) ? "MIN(s.ItemStockEntryID) DESC"
+						: "MIN(s.ExpiryDate) IS NULL, MIN(s.ExpiryDate), MIN(s.ItemStockEntryID)";
 		return em.createNativeQuery("SELECT s.BatchNo, MIN(s.ExpiryDate), SUM(s.QuantityInHand), "
 				+ "SUM(s.TotalCostPrice), SUM(s.Quantity) FROM t_itemstockentry s "
 				+ "WHERE s.FacilityID = :f AND s.ItemID = :i AND (s.Deleted IS NULL OR s.Deleted = 0) "
@@ -474,7 +609,15 @@ public class StockSupport {
 	}
 
 	public boolean isNearExpiry(Date expiry) {
-		return expiry != null && !expiry.toLocalDate().isAfter(LocalDate.now().plusDays(nearExpiryDays));
+		return isNearExpiry(expiry, nearExpiryDays);
+	}
+
+	public boolean isNearExpiry(Date expiry, int alertDays) {
+		return expiry != null && !expiry.toLocalDate().isAfter(LocalDate.now().plusDays(alertDays));
+	}
+
+	public int nearExpiryDays() {
+		return nearExpiryDays;
 	}
 
 	/** Unit cost of a stock row = TotalCostPrice / Quantity. */

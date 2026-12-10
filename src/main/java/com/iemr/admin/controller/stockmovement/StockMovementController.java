@@ -90,7 +90,7 @@ public class StockMovementController {
 	@Operation(summary = "L1 User store context: level, store, parent store, location, price visibility")
 	@PostMapping(value = "/getUserStoreContext", headers = "Authorization", produces = "application/json")
 	public String getUserStoreContext(@RequestBody(required = false) String body, HttpServletRequest request) {
-		return run(request, body, true, (ctx, b) -> lookups.getUserStoreContext(ctx));
+		return runForServiceLine(request, body, true, (ctx, b) -> lookups.getUserStoreContext(ctx));
 	}
 
 	@Operation(summary = "L2 Active manufacturers")
@@ -129,6 +129,12 @@ public class StockMovementController {
 		return run(request, body, false, lookups::getTransferDestinations);
 	}
 
+	@Operation(summary = "ST1 Stock of the stores below the user's store (available, in transit, near expiry, threshold)")
+	@PostMapping(value = "/stock/summary", headers = "Authorization", produces = "application/json")
+	public String getStockSummary(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, true, lookups::getStockSummary);
+	}
+
 	@Operation(summary = "L8 Camps under the user's Block / TU")
 	@PostMapping(value = "/getCamps", headers = "Authorization", produces = "application/json")
 	public String getCamps(@RequestBody(required = false) String body, HttpServletRequest request) {
@@ -140,7 +146,7 @@ public class StockMovementController {
 	@Operation(summary = "SE1 Save stock entry against invoice (National Store Manager)")
 	@PostMapping(value = "/stockEntry/save", headers = "Authorization", produces = "application/json")
 	public String saveStockEntry(@RequestBody(required = false) String body, HttpServletRequest request) {
-		return run(request, body, false, transfers::saveStockEntry);
+		return runForServiceLine(request, body, false, transfers::saveStockEntry);
 	}
 
 	@Operation(summary = "SE2 Stock entries: fromDate, toDate, pageNo, pageSize")
@@ -166,13 +172,19 @@ public class StockMovementController {
 	@Operation(summary = "TR2 Save a transfer: stock leaves the sender, status In Transit")
 	@PostMapping(value = "/transfer/save", headers = "Authorization", produces = "application/json")
 	public String saveTransfer(@RequestBody(required = false) String body, HttpServletRequest request) {
-		return run(request, body, false, transfers::saveTransfer);
+		return runForServiceLine(request, body, false, transfers::saveTransfer);
 	}
 
 	@Operation(summary = "TR3 Transfers Sent / Incoming with status and ageing")
 	@PostMapping(value = "/transfer/list", headers = "Authorization", produces = "application/json")
 	public String listTransfers(@RequestBody(required = false) String body, HttpServletRequest request) {
 		return run(request, body, false, transfers::listTransfers);
+	}
+
+	@Operation(summary = "RC6 Receipts of a transfer: who received it, when, received / damaged / short per line")
+	@PostMapping(value = "/receipt/getByTransfer", headers = "Authorization", produces = "application/json")
+	public String getReceiptsByTransfer(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, true, transfers::getReceiptsByTransfer);
 	}
 
 	@Operation(summary = "TR4 Transfer Receipt print data (unit price for National only)")
@@ -308,6 +320,21 @@ public class StockMovementController {
 			JsonObject json = parse(body);
 			StockContext ctx = viewerAllowed ? support.context(request, usrMappingId(json), true)
 					: support.requireStore(request, usrMappingId(json));
+			return action.apply(ctx, json);
+		});
+	}
+
+	/**
+	 * M1: like run, but providerServiceMapID (Serviceline -> State) also chooses the store when no
+	 * usrMappingID is sent, and is checked against the mapping when both are sent (L1, SE1, TR2).
+	 */
+	private String runForServiceLine(HttpServletRequest request, String body, boolean viewerAllowed,
+			BiFunction<StockContext, JsonObject, Object> action) {
+		return respond(() -> {
+			JsonObject json = parse(body);
+			Integer psm = StockSupport.integer(json, "providerServiceMapID");
+			StockContext ctx = viewerAllowed ? support.context(request, usrMappingId(json), psm, true)
+					: support.requireStore(request, usrMappingId(json), psm);
 			return action.apply(ctx, json);
 		});
 	}

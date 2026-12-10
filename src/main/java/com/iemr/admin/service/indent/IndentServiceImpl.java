@@ -51,6 +51,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.iemr.admin.data.indent.Indent;
 import com.iemr.admin.data.indent.IndentItem;
@@ -741,8 +742,14 @@ public class IndentServiceImpl implements IndentService {
 		IndentRegisterDao.Criteria c = new IndentRegisterDao.Criteria();
 		// Store Manager (Inventory mapping) and / or admin (indents raised to them or to their
 		// adminHierarchy stores, narrowed by serviceID)
-		c.approverStores = new ArrayList<>(approverStores(userId, f.getUsrMappingId(), f.getServiceID()));
-		c.approverUserId = userId;
+		if (f.getUsrMappingId() != null) {
+			// T2: a store chosen on screen (Stock Transfer: Serviceline -> State) - only that store
+			StoreContext store = access.resolveStore(userId, f.getUsrMappingId());
+			c.approverStores = new ArrayList<>(List.of(store.facilityId));
+		} else {
+			c.approverStores = new ArrayList<>(approverStores(userId, null, f.getServiceID()));
+			c.approverUserId = userId;
+		}
 		c.fromFacilityId = f.getFromFacilityId();
 		c.indentType = normalizeIndentTypeOrNull(f.getIndentType());
 		Collection<String> statuses = parseStatuses(f.getStatus(), NON_DRAFT_STATUSES);
@@ -756,7 +763,28 @@ public class IndentServiceImpl implements IndentService {
 		if (Boolean.TRUE.equals(f.getOnlyAlerts())) {
 			c.pendingSince = c.alertCutoff;
 		}
-		return pagedRows(c, IndentRegisterDao.Sort.APPROVAL, f, View.APPROVER).toString();
+		JsonObject page = pagedRows(c, IndentRegisterDao.Sort.APPROVAL, f, View.APPROVER);
+		// T2: location of the requesting store, so Transfer can match the chosen destination
+		JsonArray rows = page.getAsJsonArray("rows");
+		if (rows != null && rows.size() > 0) {
+			Set<Integer> from = new HashSet<>();
+			rows.forEach(r -> {
+				JsonElement id = r.getAsJsonObject().get("fromFacilityId");
+				if (id != null && !id.isJsonNull()) {
+					from.add(id.getAsInt());
+				}
+			});
+			Map<Integer, Integer[]> loc = lookup.findFacilityLocationIds(from);
+			rows.forEach(r -> {
+				JsonObject o = r.getAsJsonObject();
+				JsonElement id = o.get("fromFacilityId");
+				Integer[] l = id == null || id.isJsonNull() ? null : loc.get(id.getAsInt());
+				o.addProperty("fromStateID", l == null ? null : l[0]);
+				o.addProperty("fromDistrictID", l == null ? null : l[1]);
+				o.addProperty("fromBlockID", l == null ? null : l[2]);
+			});
+		}
+		return page.toString();
 	}
 
 	@Override
