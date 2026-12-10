@@ -78,6 +78,9 @@ public class NikshayIdGenerateService {
 	// ContactTracing tries before the index's contacts are given up for this run
 	private static final int CONTACT_COUNTS_ATTEMPTS = 3;
 	private static final long CONTACT_COUNTS_RETRY_DELAY_MS = 5000;
+	// One enrolment run registers at most this many index patients. The next run continues
+	// with the people who still have no Ni-kshay id.
+	private static final int INDEX_BATCH = 50;
 
 	@Autowired
 	private NikshayIdGenerateRepository nikshayIdGenerateRepository;
@@ -112,20 +115,193 @@ public class NikshayIdGenerateService {
 	 * run.
 	 */
 	public void runEnrolment(List<Long> benRegIds, int limit, NikshayPhaseRun run) {
-		List<NikshayIdGenerateBeneficiaryDTO> eligible = nikshayIdGenerateRepository.findEligibleBeneficiaries();
-		logger.info("Found {} beneficiaries eligible for Ni-kshay ID generation", eligible.size());
-		List<NikshayIdGenerateBeneficiaryDTO> positive = toRun(filterDiagnosisComplete(
-				filterHouseholdScreened(keepRequested(eligible, benRegIds)), benRegIds, run), benRegIds, limit);
+		int indexLimit = benRegIds == null ? Math.min(Math.max(limit, 0), INDEX_BATCH) : limit;
+		logger.info("Enrolment run {} started, index limit {}", run.getContext().getJobRunId(), indexLimit);
+		List<NikshayIdGenerateBeneficiaryDTO> positive = benRegIds == null
+				? collectReadyIndex(indexLimit, run)
+				: readyIndexForIds(benRegIds, indexLimit, run);
+		logger.info("Found {} beneficiaries eligible for Ni-kshay ID generation", positive.size());
 		pick(run, positive);
 		processBeneficiaries(positive, NikshayFlowScenario.POSITIVE, run);
 
-		// The query already requires the whole household to be screened
-		List<NikshayIdGenerateBeneficiaryDTO> allNegative = nikshayIdGenerateRepository.findAllNegativeBeneficiaries();
-		logger.info("Found {} members of all-negative households for Ni-kshay ID generation", allNegative.size());
-		List<NikshayIdGenerateBeneficiaryDTO> allNegativeToRun = toRun(keepRequested(allNegative, benRegIds), benRegIds,
-				limit - positive.size());
+		int allNegativeLimit = Math.max(0, limit - positive.size());
+		logger.info("Enrolment run {} all-negative pass started, limit {}", run.getContext().getJobRunId(),
+				allNegativeLimit);
+		List<NikshayIdGenerateBeneficiaryDTO> allNegativeToRun = benRegIds == null
+				? collectReadyAllNegative(allNegativeLimit)
+				: readyAllNegativeForIds(benRegIds, allNegativeLimit);
+		logger.info("Found {} members of all-negative households for Ni-kshay ID generation", allNegativeToRun.size());
 		pick(run, allNegativeToRun);
 		processBeneficiaries(allNegativeToRun, NikshayFlowScenario.ALL_NEGATIVE, run);
+	}
+
+	// Index patients, one page of households at a time. Stops when this run's limit is full.
+	// Each SQL touches one page, so a crore of beneficiaries is never one statement.
+	private List<NikshayIdGenerateBeneficiaryDTO> collectReadyIndex(int limit, NikshayPhaseRun run) {
+		List<NikshayIdGenerateBeneficiaryDTO> ready = new ArrayList<>();
+		if (limit <= 0) {
+			return ready;
+		}
+		long started = System.currentTimeMillis();
+		int pages = 0;
+		int householdsSeen = 0;
+		int membersSeen = 0;
+		List<Integer> villages = nikshayIdGenerateRepository.findNaatLoginVillageIds();
+		try {
+			for (List<Integer> villageBatch : batches(villages, 20)) {
+				long before = Long.MAX_VALUE;
+				while (ready.size() < limit) {
+					List<Long> households = nikshayIdGenerateRepository.findLatestHouseholdIds(villageBatch, before,
+							200);
+					pages++;
+					if (households.isEmpty()) {
+						logger.debug("Enrolment index page {}: no households", pages);
+						break;
+					}
+					long nextBefore = households.get(households.size() - 1);
+					if (nextBefore >= before) {
+						logger.warn("Enrolment household page did not move past {}, stopping this village batch",
+								before);
+						break;
+					}
+					before = nextBefore;
+					householdsSeen += households.size();
+					List<Long> members = nikshayIdGenerateRepository.findLatestMemberBenRegIds(households);
+					membersSeen += members.size();
+					logger.debug("Enrolment index page {}: {} households, {} members", pages, households.size(),
+							members.size());
+					for (List<Long> memberBatch : batches(members, 200)) {
+						List<Long> positiveIds = nikshayIdGenerateRepository.findIndexEligibleBenRegIds(memberBatch);
+						if (positiveIds.isEmpty()) {
+							continue;
+						}
+						List<Long> stillToLoad = new ArrayList<>(positiveIds);
+						while (!stillToLoad.isEmpty() && ready.size() < limit) {
+							int room = limit - ready.size();
+							List<Long> slice = new ArrayList<>(
+									stillToLoad.subList(0, Math.min(room, stillToLoad.size())));
+							stillToLoad.subList(0, slice.size()).clear();
+							ready.addAll(acceptIndex(
+									nikshayIdGenerateRepository.findBeneficiariesByBenRegIds(slice), null, run, room));
+						}
+						if (ready.size() >= limit) {
+							return ready;
+						}
+					}
+					if (households.size() < 200) {
+						break;
+					}
+				}
+			}
+			return ready;
+		} finally {
+			logger.info("Enrolment index walk finished in {} ms: {} villages, {} pages, {} households, {} members, {} ready",
+					System.currentTimeMillis() - started, villages.size(), pages, householdsSeen, membersSeen,
+					ready.size());
+		}
+	}
+
+	// All-negative members from the same household pages. The household check stays inside
+	// one page of household ids.
+	private List<NikshayIdGenerateBeneficiaryDTO> collectReadyAllNegative(int limit) {
+		List<NikshayIdGenerateBeneficiaryDTO> ready = new ArrayList<>();
+		if (limit <= 0) {
+			return ready;
+		}
+		long started = System.currentTimeMillis();
+		int pages = 0;
+		int householdsSeen = 0;
+		int clearSeen = 0;
+		List<Integer> villages = nikshayIdGenerateRepository.findNaatLoginVillageIds();
+		try {
+			for (List<Integer> villageBatch : batches(villages, 20)) {
+				long before = Long.MAX_VALUE;
+				while (ready.size() < limit) {
+					List<Long> households = nikshayIdGenerateRepository.findLatestHouseholdIds(villageBatch, before,
+							200);
+					pages++;
+					if (households.isEmpty()) {
+						logger.debug("All-negative page {}: no households", pages);
+						break;
+					}
+					long nextBefore = households.get(households.size() - 1);
+					if (nextBefore >= before) {
+						logger.warn("All-negative household page did not move past {}, stopping this village batch",
+								before);
+						break;
+					}
+					before = nextBefore;
+					householdsSeen += households.size();
+					List<Long> memberIds = nikshayIdGenerateRepository.findAllNegativeBenRegIds(households);
+					clearSeen += memberIds.size();
+					logger.debug("All-negative page {}: {} households, {} clear members", pages, households.size(),
+							memberIds.size());
+					if (!memberIds.isEmpty()) {
+						List<NikshayIdGenerateBeneficiaryDTO> rows = nikshayIdGenerateRepository
+								.findBeneficiariesByBenRegIds(memberIds, false);
+						ready.addAll(toRun(rows, null, limit - ready.size()));
+						if (ready.size() >= limit) {
+							return ready;
+						}
+					}
+					if (households.size() < 200) {
+						break;
+					}
+				}
+			}
+			return ready;
+		} finally {
+			logger.info(
+					"All-negative walk finished in {} ms: {} villages, {} pages, {} households, {} clear, {} ready",
+					System.currentTimeMillis() - started, villages.size(), pages, householdsSeen, clearSeen,
+					ready.size());
+		}
+	}
+
+	private List<NikshayIdGenerateBeneficiaryDTO> readyIndexForIds(List<Long> benRegIds, int limit,
+			NikshayPhaseRun run) {
+		List<Long> positiveIds = nikshayIdGenerateRepository.findIndexEligibleBenRegIds(benRegIds);
+		if (positiveIds.isEmpty()) {
+			return new ArrayList<>();
+		}
+		return acceptIndex(nikshayIdGenerateRepository.findBeneficiariesByBenRegIds(positiveIds), benRegIds, run, limit);
+	}
+
+	private List<NikshayIdGenerateBeneficiaryDTO> readyAllNegativeForIds(List<Long> benRegIds, int limit) {
+		if (limit <= 0 || benRegIds.isEmpty()) {
+			return new ArrayList<>();
+		}
+		List<NikshayIdGenerateBeneficiaryDTO> rows = nikshayIdGenerateRepository.findBeneficiariesByBenRegIds(benRegIds,
+				false);
+		List<Long> householdIds = new ArrayList<>();
+		for (NikshayIdGenerateBeneficiaryDTO row : rows) {
+			if (row.getHouseoldId() != null && !householdIds.contains(row.getHouseoldId())) {
+				householdIds.add(row.getHouseoldId());
+			}
+		}
+		Set<Long> clearIds = new HashSet<>(nikshayIdGenerateRepository.findAllNegativeBenRegIds(householdIds));
+		List<NikshayIdGenerateBeneficiaryDTO> clear = new ArrayList<>();
+		for (NikshayIdGenerateBeneficiaryDTO row : rows) {
+			if (benRegIds.contains(row.getBeneficiaryId()) && clearIds.contains(row.getBeneficiaryId())) {
+				clear.add(row);
+			}
+		}
+		return toRun(clear, benRegIds, limit);
+	}
+
+	private List<NikshayIdGenerateBeneficiaryDTO> acceptIndex(List<NikshayIdGenerateBeneficiaryDTO> rows,
+			List<Long> benRegIds, NikshayPhaseRun run, int limit) {
+		rows.sort((left, right) -> Long.compare(right.getBeneficiaryId(), left.getBeneficiaryId()));
+		return toRun(filterDiagnosisComplete(filterHouseholdScreened(keepRequested(rows, benRegIds)), benRegIds, run),
+				benRegIds, limit);
+	}
+
+	private static <T> List<List<T>> batches(List<T> items, int size) {
+		List<List<T>> batches = new ArrayList<>();
+		for (int start = 0; start < items.size(); start += size) {
+			batches.add(new ArrayList<>(items.subList(start, Math.min(start + size, items.size()))));
+		}
+		return batches;
 	}
 
 	// Counted in the run summary as picked by ENROLMENT
@@ -196,7 +372,7 @@ public class NikshayIdGenerateService {
 			if (notScreened == 0) {
 				householdScreened.add(beneficiary);
 			} else {
-				logger.info("Skipping beneficiary {}: {} of {} household members not TB screened yet",
+				logger.debug("Skipping beneficiary {}: {} of {} household members not TB screened yet",
 						beneficiary.getBeneficiaryId(), notScreened, beneficiary.getHouseholdMembers().size());
 				phaseStatusService.markPending(beneficiary.getBeneficiaryId(), NikshayBeneficiaryType.INDEX, null,
 						NikshayPhase.ENROLMENT, notScreened + " of " + beneficiary.getHouseholdMembers().size()
@@ -228,7 +404,7 @@ public class NikshayIdGenerateService {
 				continue;
 			}
 			String note = "Diagnosis is not complete yet: needs a sputum result, and a chest X-ray result or a closed, refused, pregnancy or child X-ray";
-			logger.info("Skipping beneficiary {}: {}", beneficiary.getBeneficiaryId(), note);
+			logger.debug("Skipping beneficiary {}: {}", beneficiary.getBeneficiaryId(), note);
 			phaseStatusService.markPending(beneficiary.getBeneficiaryId(), NikshayBeneficiaryType.INDEX, null,
 					NikshayPhase.ENROLMENT, note);
 			if (benRegIds != null) {
@@ -1060,6 +1236,8 @@ public class NikshayIdGenerateService {
 			if (updated == 0) {
 				logger.warn("Beneficiary {}: Ni-kshay ID {} not saved on the beneficiary, identity record not found",
 						result.getBeneficiaryId(), result.getNikshayId());
+			} else {
+				logger.info("Beneficiary {}: Ni-kshay ID {} saved", result.getBeneficiaryId(), result.getNikshayId());
 			}
 		} catch (Exception e) {
 			logger.error("Beneficiary {}: could not save Ni-kshay ID {} / episode {}", result.getBeneficiaryId(),

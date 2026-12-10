@@ -35,6 +35,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.iemr.admin.data.nikshayidgenerate.NikshayDiagnosisGate;
@@ -48,13 +49,16 @@ import com.iemr.admin.data.nikshayidgenerate.NikshayLinkStatus;
  * Reads the beneficiaries that need a Ni-kshay ID: TB confirmed (or NAAT detected), alive,
  * and with no Ni-kshay ID yet. Plain SQL through JdbcTemplate (as in NikshayExportRepository)
  * because the query joins db_identity and db_iemr tables on the same MySQL server.
+ * The enrolment pick is several short queries: NAAT villages, then a page of households,
+ * then member ids, then the full row for the ids that pass. One join across every beneficiary
+ * is not used.
  */
 @Repository
 public class NikshayIdGenerateRepository {
 
-	// Columns and joins of the eligibility query (Q1 of NIKSHAY_ENROLLMENT.sql), shared with
-	// the all-negative household query
-	private static final String BENEFICIARY_COLUMNS_SQL = "SELECT "
+	// Columns of the eligibility query (Q1 of NIKSHAY_ENROLLMENT.sql), shared with the
+	// all-negative household query and the contacts-by-id query
+	private static final String BENEFICIARY_COLUMN_LIST_SQL = ""
 			+ "  m.BenRegId AS beneficiary_id, "
 			+ "  hh.houseoldId, "
 			+ "  d.FirstName, "
@@ -107,14 +111,11 @@ public class NikshayIdGenerateRepository {
 			+ "  CAST(NULLIF(TRIM(ns.NikshayCode), '') AS UNSIGNED) AS nikshay_state_id, "
 			+ "  CAST(NULLIF(TRIM(nd.NikshayCode), '') AS UNSIGNED) AS nikshay_district_id, "
 			+ "  CAST(NULLIF(TRIM(nt.NikshayCode), '') AS UNSIGNED) AS nikshay_tu_id, "
-			+ "  CAST(NULLIF(TRIM(nf.NikshayCode), '') AS UNSIGNED) AS SelectedHierarchyId "
-			+ "FROM db_identity.i_beneficiarymapping m "
-			+ "INNER JOIN db_identity.i_beneficiarydetails d "
-			+ "  ON d.VanSerialNo = m.BenDetailsId AND d.VanID = m.VanID AND d.Deleted = 0 "
-			+ "INNER JOIN db_identity.i_beneficiaryaddress ad "
-			+ "  ON ad.BenAddressID = m.BenAddressID AND ad.Deleted = 0 "
-			+ "LEFT JOIN db_identity.i_beneficiarycontacts c "
-			+ "  ON c.BenContactsID = m.BenContactsId "
+			+ "  CAST(NULLIF(TRIM(nf.NikshayCode), '') AS UNSIGNED) AS SelectedHierarchyId ";
+
+	// Latest clinical rows. Same for a pick that starts at the beneficiary and a pick that
+	// starts at the device village.
+	private static final String CLINICAL_JOINS_SQL = ""
 			+ "LEFT JOIN db_iemr.tb_confirmed_cases conf "
 			+ "  ON conf.id = ( "
 			+ "    SELECT c2.id FROM db_iemr.tb_confirmed_cases c2 "
@@ -133,7 +134,33 @@ public class NikshayIdGenerateRepository {
 			+ "  ON scr.id = ( "
 			+ "    SELECT s2.id FROM db_iemr.tb_screening s2 "
 			+ "    WHERE s2.ben_reg_id = m.BenRegId AND s2.deleted = 0 "
-			+ "    ORDER BY s2.id DESC LIMIT 1) "
+			+ "    ORDER BY s2.id DESC LIMIT 1) ";
+
+	// Facility, TU, district and state stay optional: a village with no hierarchy row is still
+	// returned, with those ids null.
+	private static final String HIERARCHY_JOINS_SQL = ""
+			+ "LEFT JOIN db_iemr.m_nikshay_facility nf "
+			+ "  ON nf.NikshayFacilityID = nv.NikshayFacilityID "
+			+ " AND (nf.Deleted = 0 OR nf.Deleted IS NULL) "
+			+ "LEFT JOIN db_iemr.m_nikshay_tu nt "
+			+ "  ON nt.NikshayTUID = nf.NikshayTUID "
+			+ " AND (nt.Deleted = 0 OR nt.Deleted IS NULL) "
+			+ "LEFT JOIN db_iemr.m_nikshay_district nd "
+			+ "  ON nd.NikshayDistrictID = nt.NikshayDistrictID "
+			+ " AND (nd.Deleted = 0 OR nd.Deleted IS NULL) "
+			+ "LEFT JOIN db_iemr.m_nikshay_state ns "
+			+ "  ON ns.NikshayStateID = nd.NikshayStateID "
+			+ " AND (ns.Deleted = 0 OR ns.Deleted IS NULL) ";
+
+	// Contacts lookup by BenRegId. Starts at the beneficiary; the caller already chose the ids.
+	private static final String BENEFICIARY_FROM_BY_ID_SQL = "FROM db_identity.i_beneficiarymapping m "
+			+ "INNER JOIN db_identity.i_beneficiarydetails d "
+			+ "  ON d.VanSerialNo = m.BenDetailsId AND d.VanID = m.VanID AND d.Deleted = 0 "
+			+ "INNER JOIN db_identity.i_beneficiaryaddress ad "
+			+ "  ON ad.BenAddressID = m.BenAddressID AND ad.Deleted = 0 "
+			+ "LEFT JOIN db_identity.i_beneficiarycontacts c "
+			+ "  ON c.BenContactsID = m.BenContactsId "
+			+ CLINICAL_JOINS_SQL
 			+ "LEFT JOIN db_identity.i_beneficiarydetails_rmnch rm "
 			+ "  ON rm.beneficiaryDetails_RmnchId = ( "
 			+ "    SELECT MAX(r2.beneficiaryDetails_RmnchId) "
@@ -152,50 +179,56 @@ public class NikshayIdGenerateRepository {
 			+ "LEFT JOIN db_iemr.m_nikshay_village nv "
 			+ "  ON nv.NikshayVillageID = hh.villageid "
 			+ " AND (nv.Deleted = 0 OR nv.Deleted IS NULL) "
-			+ "LEFT JOIN db_iemr.m_nikshay_facility nf "
-			+ "  ON nf.NikshayFacilityID = nv.NikshayFacilityID "
-			+ " AND (nf.Deleted = 0 OR nf.Deleted IS NULL) "
-			+ "LEFT JOIN db_iemr.m_nikshay_tu nt "
-			+ "  ON nt.NikshayTUID = nf.NikshayTUID "
-			+ " AND (nt.Deleted = 0 OR nt.Deleted IS NULL) "
-			+ "LEFT JOIN db_iemr.m_nikshay_district nd "
-			+ "  ON nd.NikshayDistrictID = nt.NikshayDistrictID "
-			+ " AND (nd.Deleted = 0 OR nd.Deleted IS NULL) "
-			+ "LEFT JOIN db_iemr.m_nikshay_state ns "
-			+ "  ON ns.NikshayStateID = nd.NikshayStateID "
-			+ " AND (ns.Deleted = 0 OR ns.Deleted IS NULL) ";
+			+ HIERARCHY_JOINS_SQL;
 
-	// Villages whose NAAT login can be used. Built once from the small device tables and
-	// joined once, so a village mapped more than once does not duplicate a person, and the
-	// big beneficiary scan is not repeated per device row. Same active-mapping rule as
-	// NikshayDeviceCredentialRepo.findActiveCredentials. A device with no PHI user or no
-	// password is not a login. The contacts-by-id query does not use this join.
-	private static final String NAAT_LOGIN_JOIN_SQL = "INNER JOIN ( "
-			+ "  SELECT DISTINCT m.village_id AS village_id "
-			+ "  FROM db_iemr.m_nikshay_device_village_mapping m "
-			+ "  INNER JOIN db_iemr.m_nikshay_device_configuration d ON d.id = m.device_detail_id "
-			+ "  WHERE m.is_active = true AND d.is_active = true AND d.device_name = 'NAAT' "
-			+ "    AND m.village_id IS NOT NULL "
-			+ "    AND NULLIF(TRIM(d.phi_user_id), '') IS NOT NULL "
-			+ "    AND NULLIF(TRIM(d.password), '') IS NOT NULL "
-			+ ") naat_login ON naat_login.village_id = nv.NikshayVillageID ";
+	private static final String BENEFICIARY_COLUMNS_SQL = "SELECT "
+			+ BENEFICIARY_COLUMN_LIST_SQL
+			+ BENEFICIARY_FROM_BY_ID_SQL;
 
-	private static final String ELIGIBLE_BENEFICIARIES_SQL = BENEFICIARY_COLUMNS_SQL
-			+ NAAT_LOGIN_JOIN_SQL
-			+ "WHERE m.Deleted = 0 "
-			+ "  AND m.BenRegId IS NOT NULL "
-			+ "  AND IFNULL(d.is_death, 0) = 0 "
-			+ "  AND ( "
-			+ "    conf.benRegID IS NOT NULL "
-			+ "    OR IFNULL(sus.is_tb_confirmed, 0) = 1 "
-			+ "    OR IFNULL(sus.is_confirmed, 0) = 1 "
-			+ "    OR " + positiveResult("COALESCE(diag.truenat_result, sus.sputum_test_result)") + " "
-			+ "    OR " + positiveNaatOrder("m.BenRegId") + " "
-			+ "  ) "
-			+ "  AND IFNULL(NULLIF(TRIM(d.nikshayId), ''), '') = '' "
-			+ "  AND IFNULL(NULLIF(TRIM(sus.nikshay_id), ''), '') = '' "
-			+ "  AND IFNULL(NULLIF(TRIM(diag.nikshay_id), ''), '') = '' "
-			+ "ORDER BY m.BenRegId DESC";
+	// Step 1. Villages whose NAAT login can be used. Same active-login rule as
+	// NikshayDeviceCredentialRepo.findActiveCredentials. A deleted village master is left out.
+	private static final String NAAT_VILLAGE_IDS_SQL = "SELECT DISTINCT map.village_id AS village_id "
+			+ "FROM db_iemr.m_nikshay_device_village_mapping map "
+			+ "INNER JOIN db_iemr.m_nikshay_device_configuration dev ON dev.id = map.device_detail_id "
+			+ "INNER JOIN db_iemr.m_nikshay_village nv ON nv.NikshayVillageID = map.village_id "
+			+ " AND (nv.Deleted = 0 OR nv.Deleted IS NULL) "
+			+ "WHERE map.is_active = true AND dev.is_active = true AND dev.device_name = 'NAAT' "
+			+ " AND map.village_id IS NOT NULL "
+			+ " AND NULLIF(TRIM(dev.phi_user_id), '') IS NOT NULL "
+			+ " AND NULLIF(TRIM(dev.password), '') IS NOT NULL "
+			+ "ORDER BY map.village_id DESC";
+
+	// Step 2. Latest household row in the given villages, one page, newest houseoldId first.
+	// householdIdBefore is exclusive so the next page continues without repeating a household.
+	private static final String LATEST_HOUSEHOLD_IDS_SQL = "SELECT h.houseoldId AS houseold_id "
+			+ "FROM db_identity.i_householddetails h "
+			+ "WHERE h.villageid IN (:villageIds) "
+			+ " AND (h.Deleted = 0 OR h.Deleted IS NULL) "
+			+ " AND h.houseoldId < :householdIdBefore "
+			+ " AND h.houseHoldDetailsId = ( "
+			+ "   SELECT MAX(h2.houseHoldDetailsId) FROM db_identity.i_householddetails h2 "
+			+ "   WHERE h2.houseoldId = h.houseoldId "
+			+ "     AND (h2.Deleted = 0 OR h2.Deleted IS NULL) "
+			+ " ) "
+			+ "ORDER BY h.houseoldId DESC "
+			+ "LIMIT ";
+
+	// Step 3. Latest household-member row for each person in these households.
+	private static final String LATEST_MEMBER_IDS_SQL = "SELECT DISTINCT rm.BeneficiaryRegID AS beneficiary_id "
+			+ "FROM db_identity.i_beneficiarydetails_rmnch rm "
+			+ "WHERE rm.houseoldId IN (:householdIds) "
+			+ " AND rm.BeneficiaryRegID IS NOT NULL "
+			+ " AND (rm.Deleted = 0 OR rm.Deleted IS NULL) "
+			+ " AND rm.beneficiaryDetails_RmnchId = ( "
+			+ "   SELECT MAX(r2.beneficiaryDetails_RmnchId) "
+			+ "   FROM db_identity.i_beneficiarydetails_rmnch r2 "
+			+ "   WHERE r2.BeneficiaryRegID = rm.BeneficiaryRegID "
+			+ "     AND r2.houseoldId IS NOT NULL "
+			+ "     AND (r2.Deleted = 0 OR r2.Deleted IS NULL) "
+			+ " ) "
+			+ "ORDER BY rm.BeneficiaryRegID DESC";
+
+	private static final int ID_BATCH = 200;
 
 	// "M. Tb detected" in a TrueNat / sputum result column (same check as the eligibility query)
 	private static String detected(String column) {
@@ -302,20 +335,79 @@ public class NikshayIdGenerateRepository {
 			+ "    ) "
 			+ "  )";
 
-	// Members of all-negative households who have no Ni-kshay ID yet: every member of the
-	// household is TB screened, has a clear X-ray (see MEMBER_NOT_CLEARED_SQL) and is not TB confirmed.
-	// Only villages that already have an active NAAT login (see NAAT_LOGIN_JOIN_SQL).
-	private static final String ALL_NEGATIVE_BENEFICIARIES_SQL = BENEFICIARY_COLUMNS_SQL
-			+ NAAT_LOGIN_JOIN_SQL
+	// Step 4 for index patients. Only the ids passed in are examined. Same TB-positive and
+	// empty Ni-kshay id rules as the old single eligibility query.
+	private static final String INDEX_ELIGIBLE_IDS_SQL = "SELECT DISTINCT m.BenRegId AS beneficiary_id "
+			+ "FROM db_identity.i_beneficiarymapping m "
+			+ "INNER JOIN db_identity.i_beneficiarydetails d "
+			+ "  ON d.VanSerialNo = m.BenDetailsId AND d.VanID = m.VanID AND d.Deleted = 0 "
+			+ "INNER JOIN db_identity.i_beneficiaryaddress ad "
+			+ "  ON ad.BenAddressID = m.BenAddressID AND ad.Deleted = 0 "
+			+ "LEFT JOIN db_iemr.tb_confirmed_cases conf "
+			+ "  ON conf.id = ( "
+			+ "    SELECT c2.id FROM db_iemr.tb_confirmed_cases c2 "
+			+ "    WHERE c2.benRegID = m.BenRegId ORDER BY c2.id DESC LIMIT 1) "
+			+ "LEFT JOIN db_iemr.tb_suspected sus "
+			+ "  ON sus.id = ( "
+			+ "    SELECT x.id FROM db_iemr.tb_suspected x "
+			+ "    WHERE x.benRegID = m.BenRegId OR x.ben_id = m.BenRegId "
+			+ "    ORDER BY x.id DESC LIMIT 1) "
+			+ "LEFT JOIN db_iemr.tb_stoptb_diagnostics diag "
+			+ "  ON diag.id = ( "
+			+ "    SELECT d2.id FROM db_iemr.tb_stoptb_diagnostics d2 "
+			+ "    WHERE d2.ben_reg_id = m.BenRegId AND d2.deleted = 0 "
+			+ "    ORDER BY d2.id DESC LIMIT 1) "
 			+ "WHERE m.Deleted = 0 "
-			+ "  AND m.BenRegId IS NOT NULL "
+			+ "  AND m.BenRegId IN (:benRegIds) "
 			+ "  AND IFNULL(d.is_death, 0) = 0 "
-			+ "  AND rm.houseoldId IS NOT NULL "
+			+ "  AND ( "
+			+ "    conf.benRegID IS NOT NULL "
+			+ "    OR IFNULL(sus.is_tb_confirmed, 0) = 1 "
+			+ "    OR IFNULL(sus.is_confirmed, 0) = 1 "
+			+ "    OR " + positiveResult("COALESCE(diag.truenat_result, sus.sputum_test_result)") + " "
+			+ "    OR " + positiveNaatOrder("m.BenRegId") + " "
+			+ "  ) "
+			+ "  AND IFNULL(NULLIF(TRIM(d.nikshayId), ''), '') = '' "
+			+ "  AND IFNULL(NULLIF(TRIM(sus.nikshay_id), ''), '') = '' "
+			+ "  AND IFNULL(NULLIF(TRIM(diag.nikshay_id), ''), '') = '' "
+			+ "ORDER BY m.BenRegId DESC";
+
+	// Step 4 for all-negative households. One page of households, not the whole country.
+	// A member is returned only when nobody in that household is still uncleared.
+	private static final String ALL_NEGATIVE_IDS_SQL = "SELECT DISTINCT rm.BeneficiaryRegID AS beneficiary_id "
+			+ "FROM db_identity.i_beneficiarydetails_rmnch rm "
+			+ "INNER JOIN db_identity.i_beneficiarymapping m "
+			+ "  ON m.BenRegId = rm.BeneficiaryRegID AND m.Deleted = 0 "
+			+ "INNER JOIN db_identity.i_beneficiarydetails d "
+			+ "  ON d.VanSerialNo = m.BenDetailsId AND d.VanID = m.VanID AND d.Deleted = 0 "
+			+ "INNER JOIN db_identity.i_beneficiaryaddress ad "
+			+ "  ON ad.BenAddressID = m.BenAddressID AND ad.Deleted = 0 "
+			+ "LEFT JOIN db_iemr.tb_suspected sus "
+			+ "  ON sus.id = ( "
+			+ "    SELECT x.id FROM db_iemr.tb_suspected x "
+			+ "    WHERE x.benRegID = m.BenRegId OR x.ben_id = m.BenRegId "
+			+ "    ORDER BY x.id DESC LIMIT 1) "
+			+ "LEFT JOIN db_iemr.tb_stoptb_diagnostics diag "
+			+ "  ON diag.id = ( "
+			+ "    SELECT d2.id FROM db_iemr.tb_stoptb_diagnostics d2 "
+			+ "    WHERE d2.ben_reg_id = m.BenRegId AND d2.deleted = 0 "
+			+ "    ORDER BY d2.id DESC LIMIT 1) "
+			+ "WHERE rm.houseoldId IN (:householdIds) "
+			+ "  AND rm.BeneficiaryRegID IS NOT NULL "
+			+ "  AND (rm.Deleted = 0 OR rm.Deleted IS NULL) "
+			+ "  AND rm.beneficiaryDetails_RmnchId = ( "
+			+ "    SELECT MAX(r2.beneficiaryDetails_RmnchId) "
+			+ "    FROM db_identity.i_beneficiarydetails_rmnch r2 "
+			+ "    WHERE r2.BeneficiaryRegID = rm.BeneficiaryRegID "
+			+ "      AND r2.houseoldId IS NOT NULL "
+			+ "      AND (r2.Deleted = 0 OR r2.Deleted IS NULL) "
+			+ "  ) "
+			+ "  AND IFNULL(d.is_death, 0) = 0 "
 			+ "  AND IFNULL(NULLIF(TRIM(d.nikshayId), ''), '') = '' "
 			+ "  AND IFNULL(NULLIF(TRIM(sus.nikshay_id), ''), '') = '' "
 			+ "  AND IFNULL(NULLIF(TRIM(diag.nikshay_id), ''), '') = '' "
 			+ "  AND NOT EXISTS (" + MEMBER_NOT_CLEARED_SQL + ") "
-			+ "ORDER BY m.BenRegId DESC";
+			+ "ORDER BY rm.BeneficiaryRegID DESC";
 
 	// The given beneficiaries with the eligibility query's columns, whether or not they have a
 	// Ni-kshay ID (the CONTACTS phase reads index patients enrolled earlier)
@@ -436,28 +528,49 @@ public class NikshayIdGenerateRepository {
 	@Autowired
 	private DataSource dataSource;
 
-	/**
-	 * Returns every beneficiary that is eligible for a Ni-kshay ID and whose village has an
-	 * active NAAT login, each with the other members of their household and their TB
-	 * screening status.
-	 */
-	public List<NikshayIdGenerateBeneficiaryDTO> findEligibleBeneficiaries() {
+	/** Step 1. Village ids that have a usable active NAAT login. */
+	public List<Integer> findNaatLoginVillageIds() {
 		JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
-		List<NikshayIdGenerateBeneficiaryDTO> beneficiaries = jdbcTemplate.query(ELIGIBLE_BENEFICIARIES_SQL,
-				(rs, rowNum) -> mapRow(rs));
-		addHouseholdMembers(beneficiaries);
-		return beneficiaries;
+		List<Integer> villageIds = new ArrayList<>();
+		for (Number villageId : jdbcTemplate.query(NAAT_VILLAGE_IDS_SQL,
+				(rs, rowNum) -> (Number) rs.getObject("village_id"))) {
+			if (villageId != null) {
+				villageIds.add(villageId.intValue());
+			}
+		}
+		return villageIds;
 	}
 
 	/**
-	 * Returns the members of all-negative households (every member TB screened, every X-ray
-	 * normal, no one TB confirmed) who have no Ni-kshay ID yet and whose village has an
-	 * active NAAT login. No household members are attached: there is no index patient, so
-	 * no contacts.
+	 * Step 2. One page of latest household ids in these villages, newest houseoldId first.
+	 * Pass Long.MAX_VALUE for the first page. The next page uses the last id from this page.
 	 */
-	public List<NikshayIdGenerateBeneficiaryDTO> findAllNegativeBeneficiaries() {
-		JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
-		return jdbcTemplate.query(ALL_NEGATIVE_BENEFICIARIES_SQL, (rs, rowNum) -> mapRow(rs));
+	public List<Long> findLatestHouseholdIds(List<Integer> villageIds, long householdIdBefore, int limit) {
+		if (villageIds.isEmpty() || limit <= 0) {
+			return new ArrayList<>();
+		}
+		int pageSize = Math.min(limit, ID_BATCH);
+		NamedParameterJdbcTemplate namedJdbcTemplate = new NamedParameterJdbcTemplate(dataSource);
+		MapSqlParameterSource params = new MapSqlParameterSource();
+		params.addValue("villageIds", villageIds);
+		params.addValue("householdIdBefore", householdIdBefore);
+		return longIds(namedJdbcTemplate.query(LATEST_HOUSEHOLD_IDS_SQL + pageSize,
+				params, (rs, rowNum) -> (Number) rs.getObject("houseold_id")));
+	}
+
+	/** Step 3. Latest member BenRegId for each person in these households. */
+	public List<Long> findLatestMemberBenRegIds(List<Long> householdIds) {
+		return idsInBatches(LATEST_MEMBER_IDS_SQL, "householdIds", householdIds);
+	}
+
+	/** Step 4. Which of these people are TB-positive index patients with no Ni-kshay id yet. */
+	public List<Long> findIndexEligibleBenRegIds(List<Long> benRegIds) {
+		return idsInBatches(INDEX_ELIGIBLE_IDS_SQL, "benRegIds", benRegIds);
+	}
+
+	/** Step 4 for a clear household. Member ids in these households that are all-negative. */
+	public List<Long> findAllNegativeBenRegIds(List<Long> householdIds) {
+		return idsInBatches(ALL_NEGATIVE_IDS_SQL, "householdIds", householdIds);
 	}
 
 	/**
@@ -465,14 +578,61 @@ public class NikshayIdGenerateRepository {
 	 * household, whether or not they have a Ni-kshay ID.
 	 */
 	public List<NikshayIdGenerateBeneficiaryDTO> findBeneficiariesByBenRegIds(List<Long> benRegIds) {
+		return findBeneficiariesByBenRegIds(benRegIds, true);
+	}
+
+	/**
+	 * The full enrolment columns for these ids, read in batches. Household members are attached
+	 * only when the caller still has to check screening (index patients). All-negative rows do not
+	 * need them.
+	 */
+	public List<NikshayIdGenerateBeneficiaryDTO> findBeneficiariesByBenRegIds(List<Long> benRegIds,
+			boolean attachMembers) {
+		List<NikshayIdGenerateBeneficiaryDTO> beneficiaries = new ArrayList<>();
 		if (benRegIds.isEmpty()) {
-			return new ArrayList<>();
+			return beneficiaries;
 		}
 		NamedParameterJdbcTemplate namedJdbcTemplate = new NamedParameterJdbcTemplate(dataSource);
-		List<NikshayIdGenerateBeneficiaryDTO> beneficiaries = namedJdbcTemplate.query(BENEFICIARIES_BY_BEN_REG_IDS_SQL,
-				new MapSqlParameterSource("benRegIds", benRegIds), (rs, rowNum) -> mapRow(rs));
-		addHouseholdMembers(beneficiaries);
+		for (List<Long> batch : batches(benRegIds, ID_BATCH)) {
+			List<NikshayIdGenerateBeneficiaryDTO> rows = namedJdbcTemplate.query(BENEFICIARIES_BY_BEN_REG_IDS_SQL,
+					new MapSqlParameterSource("benRegIds", batch), (rs, rowNum) -> mapRow(rs));
+			if (attachMembers) {
+				addHouseholdMembers(rows);
+			}
+			beneficiaries.addAll(rows);
+		}
 		return beneficiaries;
+	}
+
+	private List<Long> idsInBatches(String sql, String paramName, List<Long> ids) {
+		List<Long> found = new ArrayList<>();
+		if (ids.isEmpty()) {
+			return found;
+		}
+		NamedParameterJdbcTemplate namedJdbcTemplate = new NamedParameterJdbcTemplate(dataSource);
+		for (List<Long> batch : batches(ids, ID_BATCH)) {
+			found.addAll(longIds(namedJdbcTemplate.query(sql, new MapSqlParameterSource(paramName, batch),
+					(rs, rowNum) -> (Number) rs.getObject("beneficiary_id"))));
+		}
+		return found;
+	}
+
+	private static List<Long> longIds(List<Number> values) {
+		List<Long> ids = new ArrayList<>();
+		for (Number value : values) {
+			if (value != null) {
+				ids.add(value.longValue());
+			}
+		}
+		return ids;
+	}
+
+	private static <T> List<List<T>> batches(List<T> items, int size) {
+		List<List<T>> batches = new ArrayList<>();
+		for (int start = 0; start < items.size(); start += size) {
+			batches.add(new ArrayList<>(items.subList(start, Math.min(start + size, items.size()))));
+		}
+		return batches;
 	}
 
 	/**
@@ -542,11 +702,13 @@ public class NikshayIdGenerateRepository {
 
 	/**
 	 * Saves an enrolment: the person's Ni-kshay ID on the beneficiary (Q5) and a new
-	 * nikshay_beneficiary_episode row, in one transaction. nikshayCreatedByAmrit is true
-	 * only when TBMJA created the person's record (NEW). Returns the number of
-	 * i_beneficiarydetails rows updated (0 when the identity record is not found).
+	 * nikshay_beneficiary_episode row. Commits as soon as this person is done, even when
+	 * the caller has a transaction open, so a later failure cannot roll the id back after
+	 * Ni-kshay has already created it. nikshayCreatedByAmrit is true only when TBMJA
+	 * created the person's record (NEW). Returns the number of i_beneficiarydetails rows
+	 * updated (0 when the identity record is not found).
 	 */
-	@Transactional
+	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public int saveEnrollment(NikshayEnrollResult result) {
 		NamedParameterJdbcTemplate namedJdbcTemplate = new NamedParameterJdbcTemplate(dataSource);
 		MapSqlParameterSource params = new MapSqlParameterSource();
