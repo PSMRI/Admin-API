@@ -328,25 +328,32 @@ public class IndentServiceImpl implements IndentService {
 	}
 
 	/**
-	 * Service lines whose Item Master the indent pickers use: in the store's state, the first
-	 * service line of inventory.indent.item-service-lines (default Inventory) that has items.
-	 * A store's own service line (e.g. Stop TB) may hold no items. Fallback: the store's
-	 * m_facility.ProviderServiceMapID, else the mapping's. Empty = no filter (no store).
+	 * Service lines whose Item Master the indent pickers use: in the store's state, ALL service
+	 * lines of inventory.indent.item-service-lines (default Inventory,HWC) that have items, plus
+	 * the store's own m_facility.ProviderServiceMapID and the mapping's. Earlier only the first
+	 * line with items was used, so medicines of the other lines (HWC, Stop TB ...) never showed.
+	 * Empty = no filter (no store).
 	 */
 	private List<Integer> itemPsms(StoreContext ctx) {
 		if (ctx.facilityId == null) {
 			return ctx.providerServiceMapId == null ? List.of() : List.of(ctx.providerServiceMapId);
 		}
+		java.util.Set<Integer> out = new java.util.LinkedHashSet<>();
 		Integer stateId = lookup.findFacilityStateId(ctx.facilityId);
 		for (String line : access.getItemServiceLines()) {
 			List<Integer> psms = lookup.findServiceLinePsms(stateId, line);
 			if (!psms.isEmpty() && lookup.hasItems(psms)) {
-				return psms;
+				out.addAll(psms);
 			}
 		}
 		Object[] fac = lookup.findFacility(ctx.facilityId);
-		Integer psm = fac != null && fac[4] != null ? IndentLookupDao.toInt(fac[4]) : ctx.providerServiceMapId;
-		return psm == null ? List.of() : List.of(psm);
+		if (fac != null && fac[4] != null) {
+			out.add(IndentLookupDao.toInt(fac[4]));
+		}
+		if (ctx.providerServiceMapId != null) {
+			out.add(ctx.providerServiceMapId);
+		}
+		return new ArrayList<>(out);
 	}
 
 	private StoreContext lookupStore(Integer userId, Integer usrMappingId) {
