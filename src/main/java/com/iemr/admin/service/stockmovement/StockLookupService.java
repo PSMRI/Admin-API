@@ -199,7 +199,7 @@ public class StockLookupService {
 				+ "i.Strength, f.ItemFormName, i.Composition, r.RouteName, i.IsScheduledDrug "
 				+ "FROM m_item i LEFT JOIN m_uom u ON u.UOMID = i.UOMID "
 				+ "LEFT JOIN m_itemform f ON f.ItemFormID = i.ItemFormID "
-				+ "LEFT JOIN m_route r ON r.RouteID = i.RouteID "
+				+ "LEFT JOIN m_routeofadmin r ON r.RouteID = i.RouteID "
 				+ "WHERE (i.Deleted IS NULL OR i.Deleted = 0) AND (i.Discontinued IS NULL OR i.Discontinued = 0) ");
 		sql.append(StockSupport.isMedicines(itemClass) ? "AND i.IsMedical = 1 "
 				: "AND (i.IsMedical IS NULL OR i.IsMedical = 0) ");
