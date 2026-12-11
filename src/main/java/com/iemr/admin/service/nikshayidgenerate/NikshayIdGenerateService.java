@@ -51,7 +51,6 @@ import com.iemr.admin.data.nikshayidgenerate.NikshayLinkStatus;
 import com.iemr.admin.data.nikshayphasestatus.NikshayBeneficiaryType;
 import com.iemr.admin.data.nikshayphasestatus.NikshayPhase;
 import com.iemr.admin.data.nikshayphasestatus.NikshayPhaseCandidate;
-import com.iemr.admin.data.nikshayphasestatus.NikshayPhaseStatus;
 import com.iemr.admin.data.nikshayupload.NikshayDeviceCredentialDTO;
 import com.iemr.admin.repo.nikshayidgenerate.NikshayIdGenerateRepository;
 import com.iemr.admin.service.nikshayclient.NikshayApiException;
@@ -78,10 +77,6 @@ public class NikshayIdGenerateService {
 	// ContactTracing tries before the index's contacts are given up for this run
 	private static final int CONTACT_COUNTS_ATTEMPTS = 3;
 	private static final long CONTACT_COUNTS_RETRY_DELAY_MS = 5000;
-	// One enrolment run registers at most this many index patients. The next run continues
-	// with the people who still have no Ni-kshay id.
-	private static final int INDEX_BATCH = 50;
-
 	@Autowired
 	private NikshayIdGenerateRepository nikshayIdGenerateRepository;
 
@@ -107,55 +102,44 @@ public class NikshayIdGenerateService {
 	private NikshayJobHistoryLogService logService;
 
 	/**
-	 * ENROLMENT phase: enrols up to limit beneficiaries eligible for a Ni-kshay ID, first the
-	 * TB-positive index patients, then the members of all-negative households. Contacts are
-	 * not added here (CONTACTS phase). With benRegIds, only those beneficiaries are tried,
-	 * whatever their status; without, beneficiaries whose last try failed with an error that
-	 * is not retried automatically are left out until reprocessed. Failures are added to the
-	 * run.
+	 * ENROLMENT phase. One pass over every NAAT-mapped village: each alive person with no
+	 * Ni-kshay id, or whose enrolment failed, is classified and enrolled. A TB-positive person
+	 * is the index (presumptive). The other people in that household are left for the CONTACTS
+	 * phase as TPT. Everyone else is enrolled as non-presumptive. With benRegIds, only those
+	 * people are tried, up to limit. A person is tried once in the walk, so a failure cannot
+	 * spin inside this run. The next run picks people who still have no id and FAILED rows.
 	 */
 	public void runEnrolment(List<Long> benRegIds, int limit, NikshayPhaseRun run) {
-		int indexLimit = benRegIds == null ? Math.min(Math.max(limit, 0), INDEX_BATCH) : limit;
-		logger.info("Enrolment run {} started, index limit {}", run.getContext().getJobRunId(), indexLimit);
-		List<NikshayIdGenerateBeneficiaryDTO> positive = benRegIds == null
-				? collectReadyIndex(indexLimit, run)
-				: readyIndexForIds(benRegIds, indexLimit, run);
-		logger.info("Found {} beneficiaries eligible for Ni-kshay ID generation", positive.size());
-		pick(run, positive);
-		processBeneficiaries(positive, NikshayFlowScenario.POSITIVE, run);
-
-		int allNegativeLimit = Math.max(0, limit - positive.size());
-		logger.info("Enrolment run {} all-negative pass started, limit {}", run.getContext().getJobRunId(),
-				allNegativeLimit);
-		List<NikshayIdGenerateBeneficiaryDTO> allNegativeToRun = benRegIds == null
-				? collectReadyAllNegative(allNegativeLimit)
-				: readyAllNegativeForIds(benRegIds, allNegativeLimit);
-		logger.info("Found {} members of all-negative households for Ni-kshay ID generation", allNegativeToRun.size());
-		pick(run, allNegativeToRun);
-		processBeneficiaries(allNegativeToRun, NikshayFlowScenario.ALL_NEGATIVE, run);
+		logger.debug("Enrolment run {} started", run.getContext().getJobRunId());
+		if (benRegIds == null) {
+			walkNaatVillages(run);
+			return;
+		}
+		List<Long> candidateIds = nikshayIdGenerateRepository.findEnrolCandidateBenRegIds(benRegIds);
+		Classified classified = classify(
+				nikshayIdGenerateRepository.findBeneficiariesByBenRegIds(candidateIds, true));
+		List<NikshayIdGenerateBeneficiaryDTO> limited = toRun(classified.toEnrol, benRegIds, limit);
+		classified.toEnrol.clear();
+		classified.toEnrol.addAll(limited);
+		logger.info("Found {} people to enrol from the requested ids", classified.toEnrol.size());
+		enrolPage(classified, run);
 	}
 
-	// Index patients, one page of households at a time. Stops when this run's limit is full.
-	// Each SQL touches one page, so a crore of beneficiaries is never one statement.
-	private List<NikshayIdGenerateBeneficiaryDTO> collectReadyIndex(int limit, NikshayPhaseRun run) {
-		List<NikshayIdGenerateBeneficiaryDTO> ready = new ArrayList<>();
-		if (limit <= 0) {
-			return ready;
-		}
+	// Every NAAT village, one page of households at a time, until that village is finished.
+	// Each page is enrolled before the next page is read.
+	private void walkNaatVillages(NikshayPhaseRun run) {
 		long started = System.currentTimeMillis();
 		int pages = 0;
-		int householdsSeen = 0;
-		int membersSeen = 0;
+		int ready = 0;
 		List<Integer> villages = nikshayIdGenerateRepository.findNaatLoginVillageIds();
 		try {
 			for (List<Integer> villageBatch : batches(villages, 20)) {
 				long before = Long.MAX_VALUE;
-				while (ready.size() < limit) {
+				while (true) {
 					List<Long> households = nikshayIdGenerateRepository.findLatestHouseholdIds(villageBatch, before,
 							200);
 					pages++;
 					if (households.isEmpty()) {
-						logger.debug("Enrolment index page {}: no households", pages);
 						break;
 					}
 					long nextBefore = households.get(households.size() - 1);
@@ -165,136 +149,164 @@ public class NikshayIdGenerateService {
 						break;
 					}
 					before = nextBefore;
-					householdsSeen += households.size();
-					List<Long> members = nikshayIdGenerateRepository.findLatestMemberBenRegIds(households);
-					membersSeen += members.size();
-					logger.debug("Enrolment index page {}: {} households, {} members", pages, households.size(),
-							members.size());
-					for (List<Long> memberBatch : batches(members, 200)) {
-						List<Long> positiveIds = nikshayIdGenerateRepository.findIndexEligibleBenRegIds(memberBatch);
-						if (positiveIds.isEmpty()) {
-							continue;
-						}
-						List<Long> stillToLoad = new ArrayList<>(positiveIds);
-						while (!stillToLoad.isEmpty() && ready.size() < limit) {
-							int room = limit - ready.size();
-							List<Long> slice = new ArrayList<>(
-									stillToLoad.subList(0, Math.min(room, stillToLoad.size())));
-							stillToLoad.subList(0, slice.size()).clear();
-							ready.addAll(acceptIndex(
-									nikshayIdGenerateRepository.findBeneficiariesByBenRegIds(slice), null, run, room));
-						}
-						if (ready.size() >= limit) {
-							return ready;
-						}
-					}
+					ready += enrolIds(nikshayIdGenerateRepository.findLatestMemberBenRegIds(households), run);
 					if (households.size() < 200) {
 						break;
 					}
 				}
-			}
-			return ready;
-		} finally {
-			logger.info("Enrolment index walk finished in {} ms: {} villages, {} pages, {} households, {} members, {} ready",
-					System.currentTimeMillis() - started, villages.size(), pages, householdsSeen, membersSeen,
-					ready.size());
-		}
-	}
-
-	// All-negative members from the same household pages. The household check stays inside
-	// one page of household ids.
-	private List<NikshayIdGenerateBeneficiaryDTO> collectReadyAllNegative(int limit) {
-		List<NikshayIdGenerateBeneficiaryDTO> ready = new ArrayList<>();
-		if (limit <= 0) {
-			return ready;
-		}
-		long started = System.currentTimeMillis();
-		int pages = 0;
-		int householdsSeen = 0;
-		int clearSeen = 0;
-		List<Integer> villages = nikshayIdGenerateRepository.findNaatLoginVillageIds();
-		try {
-			for (List<Integer> villageBatch : batches(villages, 20)) {
-				long before = Long.MAX_VALUE;
-				while (ready.size() < limit) {
-					List<Long> households = nikshayIdGenerateRepository.findLatestHouseholdIds(villageBatch, before,
-							200);
+				long beforePerson = Long.MAX_VALUE;
+				while (true) {
+					List<Long> individuals = nikshayIdGenerateRepository.findIndividualsWithoutHousehold(
+							villageBatch, beforePerson, 200);
 					pages++;
-					if (households.isEmpty()) {
-						logger.debug("All-negative page {}: no households", pages);
+					if (individuals.isEmpty()) {
 						break;
 					}
-					long nextBefore = households.get(households.size() - 1);
-					if (nextBefore >= before) {
-						logger.warn("All-negative household page did not move past {}, stopping this village batch",
-								before);
+					long nextPerson = individuals.get(individuals.size() - 1);
+					if (nextPerson >= beforePerson) {
+						logger.warn("Enrolment individual page did not move past {}, stopping this village batch",
+								beforePerson);
 						break;
 					}
-					before = nextBefore;
-					householdsSeen += households.size();
-					List<Long> memberIds = nikshayIdGenerateRepository.findAllNegativeBenRegIds(households);
-					clearSeen += memberIds.size();
-					logger.debug("All-negative page {}: {} households, {} clear members", pages, households.size(),
-							memberIds.size());
-					if (!memberIds.isEmpty()) {
-						List<NikshayIdGenerateBeneficiaryDTO> rows = nikshayIdGenerateRepository
-								.findBeneficiariesByBenRegIds(memberIds, false);
-						ready.addAll(toRun(rows, null, limit - ready.size()));
-						if (ready.size() >= limit) {
-							return ready;
-						}
-					}
-					if (households.size() < 200) {
+					beforePerson = nextPerson;
+					ready += enrolIds(individuals, run);
+					if (individuals.size() < 200) {
 						break;
 					}
 				}
 			}
-			return ready;
 		} finally {
-			logger.info(
-					"All-negative walk finished in {} ms: {} villages, {} pages, {} households, {} clear, {} ready",
-					System.currentTimeMillis() - started, villages.size(), pages, householdsSeen, clearSeen,
-					ready.size());
+			logger.info("Enrolment walk finished in {} ms: {} villages, {} pages, {} people to enrol",
+					System.currentTimeMillis() - started, villages.size(), pages, ready);
 		}
 	}
 
-	private List<NikshayIdGenerateBeneficiaryDTO> readyIndexForIds(List<Long> benRegIds, int limit,
-			NikshayPhaseRun run) {
-		List<Long> positiveIds = nikshayIdGenerateRepository.findIndexEligibleBenRegIds(benRegIds);
-		if (positiveIds.isEmpty()) {
-			return new ArrayList<>();
+	// Runs the candidate filter and enrolment for one page of BenRegIds.
+	private int enrolIds(List<Long> ids, NikshayPhaseRun run) {
+		int ready = 0;
+		for (List<Long> memberBatch : batches(ids, 200)) {
+			List<Long> candidateIds = nikshayIdGenerateRepository.findEnrolCandidateBenRegIds(memberBatch);
+			if (candidateIds.isEmpty()) {
+				continue;
+			}
+			Classified classified = classify(
+					nikshayIdGenerateRepository.findBeneficiariesByBenRegIds(candidateIds, true));
+			if (classified.toEnrol.isEmpty() && classified.tpt.isEmpty()) {
+				continue;
+			}
+			ready += classified.toEnrol.size() + classified.tpt.size();
+			enrolPage(classified, run);
 		}
-		return acceptIndex(nikshayIdGenerateRepository.findBeneficiariesByBenRegIds(positiveIds), benRegIds, run, limit);
+		return ready;
 	}
 
-	private List<NikshayIdGenerateBeneficiaryDTO> readyAllNegativeForIds(List<Long> benRegIds, int limit) {
-		if (limit <= 0 || benRegIds.isEmpty()) {
-			return new ArrayList<>();
+	// One page after classification: people to enrol themselves, and TPT contacts of a positive person.
+	private static final class Classified {
+		private final List<NikshayIdGenerateBeneficiaryDTO> toEnrol = new ArrayList<>();
+		private final List<NikshayIdGenerateBeneficiaryDTO> tpt = new ArrayList<>();
+	}
+
+	// Writes the phase rows, then enrols. TPT contacts are recorded before enrolment so the
+	// status list shows them even when the index patient is enrolled on a later pass.
+	private void enrolPage(Classified classified, NikshayPhaseRun run) {
+		pick(run, classified.toEnrol);
+		recordTptContacts(classified.tpt, run);
+		processBeneficiaries(classified.toEnrol, run);
+		reopenContacts(classified.tpt);
+	}
+
+	/**
+	 * Positive people on this page are index patients. Other people in a household that has a
+	 * positive member are TPT contacts of that person. The rest are non-presumptive.
+	 */
+	private Classified classify(List<NikshayIdGenerateBeneficiaryDTO> rows) {
+		Classified classified = new Classified();
+		if (rows.isEmpty()) {
+			return classified;
 		}
-		List<NikshayIdGenerateBeneficiaryDTO> rows = nikshayIdGenerateRepository.findBeneficiariesByBenRegIds(benRegIds,
-				false);
 		List<Long> householdIds = new ArrayList<>();
 		for (NikshayIdGenerateBeneficiaryDTO row : rows) {
 			if (row.getHouseoldId() != null && !householdIds.contains(row.getHouseoldId())) {
 				householdIds.add(row.getHouseoldId());
 			}
 		}
-		Set<Long> clearIds = new HashSet<>(nikshayIdGenerateRepository.findAllNegativeBenRegIds(householdIds));
-		List<NikshayIdGenerateBeneficiaryDTO> clear = new ArrayList<>();
-		for (NikshayIdGenerateBeneficiaryDTO row : rows) {
-			if (benRegIds.contains(row.getBeneficiaryId()) && clearIds.contains(row.getBeneficiaryId())) {
-				clear.add(row);
+		Map<Long, Long> positiveByPerson = nikshayIdGenerateRepository.findTbPositiveMemberHouseholds(householdIds);
+		Map<Long, Long> indexByHousehold = new HashMap<>();
+		for (Map.Entry<Long, Long> positive : positiveByPerson.entrySet()) {
+			Long current = indexByHousehold.get(positive.getValue());
+			if (current == null || positive.getKey() < current) {
+				indexByHousehold.put(positive.getValue(), positive.getKey());
 			}
 		}
-		return toRun(clear, benRegIds, limit);
+		for (NikshayIdGenerateBeneficiaryDTO row : rows) {
+			boolean personPositive = positiveByPerson.containsKey(row.getBeneficiaryId());
+			Long indexId = row.getHouseoldId() == null ? null : indexByHousehold.get(row.getHouseoldId());
+			if (personPositive) {
+				row.setBeneficiaryType(NikshayBeneficiaryType.INDEX);
+				row.setEnrolStage(NikshayEnrollPayloadBuilder.STAGE_PRESUMPTIVE_OPEN);
+				classified.toEnrol.add(row);
+			} else if (indexId != null) {
+				row.setBeneficiaryType(NikshayBeneficiaryType.CONTACT);
+				row.setIndexBeneficiaryId(indexId);
+				row.setEnrolStage(NikshayEnrollPayloadBuilder.STAGE_PRESUMPTIVE_OPEN);
+				classified.tpt.add(row);
+			} else {
+				row.setBeneficiaryType(NikshayBeneficiaryType.ALL_NEGATIVE);
+				row.setEnrolStage(NikshayEnrollPayloadBuilder.STAGE_NOT_PRESUMPTIVE);
+				classified.toEnrol.add(row);
+			}
+		}
+		logger.debug("Classified {} people: {} to enrol, {} TPT contacts", rows.size(), classified.toEnrol.size(),
+				classified.tpt.size());
+		return classified;
 	}
 
-	private List<NikshayIdGenerateBeneficiaryDTO> acceptIndex(List<NikshayIdGenerateBeneficiaryDTO> rows,
-			List<Long> benRegIds, NikshayPhaseRun run, int limit) {
-		rows.sort((left, right) -> Long.compare(right.getBeneficiaryId(), left.getBeneficiaryId()));
-		return toRun(filterDiagnosisComplete(filterHouseholdScreened(keepRequested(rows, benRegIds)), benRegIds, run),
-				benRegIds, limit);
+	// The status list reads nikshay_beneficiary_phase_status. A TPT contact is PENDING enrolment
+	// against the index patient, and has no contacts phase of their own.
+	private void recordTptContacts(List<NikshayIdGenerateBeneficiaryDTO> contacts, NikshayPhaseRun run) {
+		pick(run, contacts);
+		for (NikshayIdGenerateBeneficiaryDTO contact : contacts) {
+			phaseStatusService.markPending(contact.getBeneficiaryId(), NikshayBeneficiaryType.CONTACT,
+					contact.getIndexBeneficiaryId(), NikshayPhase.ENROLMENT,
+					"Waits as TPT contact of index " + contact.getIndexBeneficiaryId());
+			phaseStatusService.markNotApplicable(contact.getBeneficiaryId(), NikshayBeneficiaryType.CONTACT,
+					contact.getIndexBeneficiaryId(), NikshayPhase.CONTACTS,
+					"A TPT contact has no contacts of their own");
+		}
 	}
+
+	// An index patient already enrolled, whose contacts phase is finished, is opened again
+	// when this page still has household members to add as TPT.
+	private void reopenContacts(List<NikshayIdGenerateBeneficiaryDTO> contacts) {
+		List<Long> indexIds = new ArrayList<>();
+		for (NikshayIdGenerateBeneficiaryDTO contact : contacts) {
+			if (contact.getIndexBeneficiaryId() != null && !indexIds.contains(contact.getIndexBeneficiaryId())) {
+				indexIds.add(contact.getIndexBeneficiaryId());
+			}
+		}
+		if (indexIds.isEmpty()) {
+			return;
+		}
+		Map<Long, String> enrolmentStatus = new HashMap<>();
+		for (NikshayPhaseCandidate row : phaseStatusService.findRows(NikshayPhase.ENROLMENT, indexIds)) {
+			enrolmentStatus.put(row.getBenRegId(), row.getStatus());
+		}
+		Map<Long, String> contactsStatus = new HashMap<>();
+		for (NikshayPhaseCandidate row : phaseStatusService.findRows(NikshayPhase.CONTACTS, indexIds)) {
+			contactsStatus.put(row.getBenRegId(), row.getStatus());
+		}
+		for (Long indexId : indexIds) {
+			if (!"DONE".equals(enrolmentStatus.get(indexId))) {
+				continue;
+			}
+			String status = contactsStatus.get(indexId);
+			if (status == null || "DONE".equals(status) || "NOT_APPLICABLE".equals(status) || "FAILED".equals(status)) {
+				phaseStatusService.markPending(indexId, NikshayBeneficiaryType.INDEX, null, NikshayPhase.CONTACTS,
+						"TPT contacts still to add");
+			}
+		}
+	}
+
 
 	private static <T> List<List<T>> batches(List<T> items, int size) {
 		List<List<T>> batches = new ArrayList<>();
@@ -356,83 +368,19 @@ public class NikshayIdGenerateService {
 	}
 
 	/**
-	 * Keeps only the beneficiaries whose household members have all been TB screened.
-	 * A beneficiary with no household members is kept.
+	 * Enrols the given beneficiaries. Each person's type is already set: index (presumptive)
+	 * or non-presumptive. Groups them by village, applies the BRD section 13 rules and enrols
+	 * the ones that passed. Failures are added to the run.
 	 */
-	private List<NikshayIdGenerateBeneficiaryDTO> filterHouseholdScreened(
-			List<NikshayIdGenerateBeneficiaryDTO> beneficiaries) {
-		List<NikshayIdGenerateBeneficiaryDTO> householdScreened = new ArrayList<>();
-		for (NikshayIdGenerateBeneficiaryDTO beneficiary : beneficiaries) {
-			int notScreened = 0;
-			for (NikshayHouseholdMemberDTO member : beneficiary.getHouseholdMembers()) {
-				if (!Boolean.TRUE.equals(member.getTbScreened())) {
-					notScreened++;
-				}
-			}
-			if (notScreened == 0) {
-				householdScreened.add(beneficiary);
-			} else {
-				logger.debug("Skipping beneficiary {}: {} of {} household members not TB screened yet",
-						beneficiary.getBeneficiaryId(), notScreened, beneficiary.getHouseholdMembers().size());
-				phaseStatusService.markPending(beneficiary.getBeneficiaryId(), NikshayBeneficiaryType.INDEX, null,
-						NikshayPhase.ENROLMENT, notScreened + " of " + beneficiary.getHouseholdMembers().size()
-								+ " household members not TB screened yet");
-			}
-		}
-		logger.info("{} of {} beneficiaries have their whole household TB screened", householdScreened.size(),
-				beneficiaries.size());
-		return householdScreened;
-	}
-
-	/**
-	 * A TB-positive index is enrolled only when diagnosis is complete: a sputum result is
-	 * saved, and the chest X-ray is saved or the X-ray order is closed, refused, or marked
-	 * not done because of pregnancy or child. Anyone still waiting is left PENDING.
-	 */
-	private List<NikshayIdGenerateBeneficiaryDTO> filterDiagnosisComplete(
-			List<NikshayIdGenerateBeneficiaryDTO> beneficiaries, List<Long> benRegIds, NikshayPhaseRun run) {
-		List<Long> ids = new ArrayList<>();
-		for (NikshayIdGenerateBeneficiaryDTO beneficiary : beneficiaries) {
-			ids.add(beneficiary.getBeneficiaryId());
-		}
-		Map<Long, NikshayDiagnosisGate> gates = nikshayIdGenerateRepository.findDiagnosisGate(ids);
-		List<NikshayIdGenerateBeneficiaryDTO> ready = new ArrayList<>();
-		for (NikshayIdGenerateBeneficiaryDTO beneficiary : beneficiaries) {
-			NikshayDiagnosisGate gate = gates.get(beneficiary.getBeneficiaryId());
-			if (gate != null && gate.positiveReady()) {
-				ready.add(beneficiary);
-				continue;
-			}
-			String note = "Diagnosis is not complete yet: needs a sputum result, and a chest X-ray result or a closed, refused, pregnancy or child X-ray";
-			logger.debug("Skipping beneficiary {}: {}", beneficiary.getBeneficiaryId(), note);
-			phaseStatusService.markPending(beneficiary.getBeneficiaryId(), NikshayBeneficiaryType.INDEX, null,
-					NikshayPhase.ENROLMENT, note);
-			if (benRegIds != null) {
-				addErrored(run, beneficiary.getBeneficiaryId(), NikshayPhase.ENROLMENT, null, note);
-			}
-		}
-		logger.info("{} of {} beneficiaries have a complete diagnosis", ready.size(), beneficiaries.size());
-		return ready;
-	}
-
-	/**
-	 * Enrols the given beneficiaries: groups them by village, applies the BRD section 13
-	 * rules and enrols the ones that passed. Failures are added to the run.
-	 */
-	public void processBeneficiaries(List<NikshayIdGenerateBeneficiaryDTO> beneficiaries,
-			NikshayFlowScenario flowScenario, NikshayPhaseRun run) {
-		logger.info("Processing {} beneficiaries for Ni-kshay ID generation ({})", beneficiaries.size(), flowScenario);
+	public void processBeneficiaries(List<NikshayIdGenerateBeneficiaryDTO> beneficiaries, NikshayPhaseRun run) {
+		logger.debug("Processing {} beneficiaries for Ni-kshay ID generation", beneficiaries.size());
 		if (beneficiaries.isEmpty()) {
 			return;
 		}
 		int failedBefore = run.getErroredBeneficiaries().size();
-		for (NikshayIdGenerateBeneficiaryDTO beneficiary : beneficiaries) {
-			beneficiary.setBeneficiaryType(flowScenario == NikshayFlowScenario.POSITIVE ? NikshayBeneficiaryType.INDEX
-					: NikshayBeneficiaryType.ALL_NEGATIVE);
-		}
-		Map<Integer, NikshayIdGenerateVillageBatch> batchesByVillage = groupByVillage(beneficiaries, NikshayPhase.ENROLMENT,
-				run);
-		logger.info("Grouped beneficiaries into {} village batch(es)", batchesByVillage.size());
+		Map<Integer, NikshayIdGenerateVillageBatch> batchesByVillage = groupByVillage(beneficiaries,
+				NikshayPhase.ENROLMENT, run);
+		logger.debug("Grouped beneficiaries into {} village batch(es)", batchesByVillage.size());
 
 		for (NikshayIdGenerateVillageBatch batch : batchesByVillage.values()) {
 			List<NikshayIdGenerateBeneficiaryDTO> valid = new ArrayList<>();
@@ -448,13 +396,19 @@ public class NikshayIdGenerateService {
 			batch.setBeneficiaries(valid);
 		}
 
-		List<NikshayEnrollResult> enrolled = enrollBeneficiaries(batchesByVillage, run, flowScenario);
-		logger.info("{} beneficiaries enrolled or linked in Ni-kshay", enrolled.size());
-		if (flowScenario == NikshayFlowScenario.POSITIVE) {
-			markContactsOfIndexesNotEnrolled(beneficiaries, enrolled);
+		List<NikshayEnrollResult> enrolled = enrollBeneficiaries(batchesByVillage, run);
+		logger.debug("{} beneficiaries enrolled or linked in Ni-kshay", enrolled.size());
+		List<NikshayIdGenerateBeneficiaryDTO> indexes = new ArrayList<>();
+		for (NikshayIdGenerateBeneficiaryDTO beneficiary : beneficiaries) {
+			if (beneficiary.getBeneficiaryType() == NikshayBeneficiaryType.INDEX) {
+				indexes.add(beneficiary);
+			}
 		}
-		logger.info("{} beneficiaries cannot be enrolled in Ni-kshay ({})",
-				run.getErroredBeneficiaries().size() - failedBefore, flowScenario);
+		if (!indexes.isEmpty()) {
+			markContactsOfIndexesNotEnrolled(indexes, enrolled);
+		}
+		logger.debug("{} beneficiaries cannot be enrolled in Ni-kshay",
+				run.getErroredBeneficiaries().size() - failedBefore);
 	}
 
 	/**
@@ -501,17 +455,7 @@ public class NikshayIdGenerateService {
 				phaseStatusService.markNotApplicable(index.getBeneficiaryId(), index.getBeneficiaryType(), null,
 						NikshayPhase.CONTACTS, "No other household members");
 			} else {
-				String waiting = contactsNotTested(index);
-				if (waiting != null) {
-					logger.info("Index {}: {}", index.getBeneficiaryId(), waiting);
-					phaseStatusService.markPending(index.getBeneficiaryId(), index.getBeneficiaryType(), null,
-							NikshayPhase.CONTACTS, waiting);
-					if (benRegIds != null) {
-						addErrored(run, index.getBeneficiaryId(), NikshayPhase.CONTACTS, null, waiting);
-					}
-				} else {
-					indexes.add(index);
-				}
+				indexes.add(index);
 			}
 		}
 
@@ -615,7 +559,7 @@ public class NikshayIdGenerateService {
 	 * the run.
 	 */
 	private List<NikshayEnrollResult> enrollBeneficiaries(Map<Integer, NikshayIdGenerateVillageBatch> batchesByVillage,
-			NikshayPhaseRun run, NikshayFlowScenario flowScenario) {
+			NikshayPhaseRun run) {
 		List<NikshayEnrollResult> enrolled = new ArrayList<>();
 		Map<Integer, NikshaySession> sessionsByDevice = new HashMap<>();
 		Map<Integer, NikshayLoginException> loginFailuresByDevice = new HashMap<>();
@@ -639,7 +583,11 @@ public class NikshayIdGenerateService {
 					fail(run, beneficiary, NikshayPhase.ENROLMENT, e);
 					continue;
 				}
-				result.setFlowScenario(flowScenario);
+				result.setFlowScenario(beneficiary.getBeneficiaryType() == NikshayBeneficiaryType.ALL_NEGATIVE
+						? NikshayFlowScenario.ALL_NEGATIVE : NikshayFlowScenario.POSITIVE);
+				if (result.getStageFound() == null) {
+					result.setStageFound(beneficiary.getEnrolStage());
+				}
 				saveEnrollment(result);
 				markEnrolled(beneficiary, result, run);
 				enrolled.add(result);
@@ -684,54 +632,6 @@ public class NikshayIdGenerateService {
 			beneficiary.setNikshayPortalVillageId(portalVillageId);
 		}
 		return true;
-	}
-
-	/**
-	 * Null when the index patient's tests are in Ni-kshay and every household member is
-	 * ready (NikshayDiagnosisGate.contactWaitsFor). Otherwise the reason contacts must wait,
-	 * with what each member waits for.
-	 */
-	private String contactsNotTested(NikshayIdGenerateBeneficiaryDTO index) {
-		List<Long> indexIds = new ArrayList<>();
-		indexIds.add(index.getBeneficiaryId());
-		if (!phaseSettled(NikshayPhase.XRAY_UPLOAD, indexIds) || !phaseSettled(NikshayPhase.NAAT_UPLOAD, indexIds)) {
-			return "Waits until the index patient's chest X-ray and sputum results are finished";
-		}
-		List<Long> memberIds = new ArrayList<>();
-		for (NikshayHouseholdMemberDTO member : index.getHouseholdMembers()) {
-			memberIds.add(member.getBeneficiaryId());
-		}
-		Map<Long, NikshayDiagnosisGate> gates = nikshayIdGenerateRepository.findDiagnosisGate(memberIds);
-		List<String> waiting = new ArrayList<>();
-		for (NikshayHouseholdMemberDTO member : index.getHouseholdMembers()) {
-			NikshayDiagnosisGate gate = gates.get(member.getBeneficiaryId());
-			String waitsFor = gate == null ? "X-ray" : gate.contactWaitsFor();
-			if (waitsFor != null) {
-				waiting.add("(" + member.getBeneficiaryId() + ", " + memberName(member) + ") " + waitsFor);
-			}
-		}
-		if (!waiting.isEmpty()) {
-			return "Waits until these contacts have their tests: " + String.join(", ", waiting);
-		}
-		return null;
-	}
-
-	// First and last name, or "name unknown" when both are empty
-	private static String memberName(NikshayHouseholdMemberDTO member) {
-		String first = member.getFirstName() == null ? "" : member.getFirstName().trim();
-		String last = member.getLastName() == null ? "" : member.getLastName().trim();
-		String name = (first + " " + last).trim();
-		return name.isEmpty() ? "name unknown" : name;
-	}
-
-	private boolean phaseSettled(NikshayPhase phase, List<Long> benRegIds) {
-		List<NikshayPhaseCandidate> rows = phaseStatusService.findRows(phase, benRegIds);
-		if (rows.isEmpty()) {
-			return false;
-		}
-		String status = rows.get(0).getStatus();
-		return NikshayPhaseStatus.DONE.name().equals(status)
-				|| NikshayPhaseStatus.NOT_APPLICABLE.name().equals(status);
 	}
 
 	/**
@@ -786,7 +686,7 @@ public class NikshayIdGenerateService {
 			}
 			NikshayDiagnosisGate gate = gates.get(member.getBeneficiaryId());
 			if (gate != null && gate.isTbPositive()) {
-				logger.info("Member {} of index {} is TB positive: enrolled as their own index patient, not as a contact",
+				logger.debug("Member {} of index {} is TB positive: enrolled as their own index patient, not as a contact",
 						member.getBeneficiaryId(), sourcePatientId);
 				continue;
 			}
@@ -805,7 +705,7 @@ public class NikshayIdGenerateService {
 				NikshayEnrollResult result = enrollBeneficiary(session, contact, indexResult.getDeviceId(),
 						sourcePatientId, indexOnTreatment);
 				if (result == null) {
-					logger.info("Contact {} of index {} is already in Ni-kshay; index is on treatment, no action",
+					logger.debug("Contact {} of index {} is already in Ni-kshay; index is on treatment, no action",
 							contact.getBeneficiaryId(), sourcePatientId);
 					phaseStatusService.markNotApplicable(contact.getBeneficiaryId(), contact.getBeneficiaryType(),
 							contact.getIndexBeneficiaryId(), NikshayPhase.ENROLMENT,
@@ -813,6 +713,9 @@ public class NikshayIdGenerateService {
 					continue;
 				}
 				result.setFlowScenario(NikshayFlowScenario.POSITIVE);
+				if (result.getStageFound() == null) {
+					result.setStageFound(contact.getEnrolStage());
+				}
 				saveEnrollment(result);
 				markEnrolled(contact, result, run);
 				added++;
@@ -821,9 +724,9 @@ public class NikshayIdGenerateService {
 				firstFailure = firstFailure == null ? e.getReason() : firstFailure;
 			}
 		}
-		logger.info("Index {}: {} household contact(s) added or linked in Ni-kshay", sourcePatientId, added);
+		logger.debug("Index {}: {} household contact(s) added or linked in Ni-kshay", sourcePatientId, added);
 		if (firstFailure == null) {
-			String note = "Household counts sent; " + added + " contact(s) added or linked";
+			String note = "TPT household counts sent; " + added + " contact(s) added or linked";
 			phaseStatusService.markDone(index.getBeneficiaryId(), index.getBeneficiaryType(), null,
 					NikshayPhase.CONTACTS, indexResult.getNikshayId(), sourcePatientId, note);
 			phaseStatusService.markTransferOutIfTestsDone(index.getBeneficiaryId(), index.getBeneficiaryType(), null);
@@ -842,24 +745,28 @@ public class NikshayIdGenerateService {
 	/**
 	 * Records an enrolled beneficiary's ENROLMENT phase as DONE and marks their next phases.
 	 * Linked to a record that is diagnosed or on treatment (no action): no test upload and
-	 * no transfer out. Otherwise the X-ray upload, and the NAAT upload (MTB and Rif) except
-	 * for an all-negative household (no NAAT), wait for their results. An index patient's contacts
-	 * wait for the CONTACTS phase; a contact or all-negative member has none.
+	 * no transfer out. Otherwise the X-ray upload and the NAAT upload wait for a completed
+	 * result, including a non-presumptive person and an MTB_PLUS order. An index patient's
+	 * contacts wait for the CONTACTS phase; a contact or non-presumptive person has none.
 	 */
 	private void markEnrolled(NikshayIdGenerateBeneficiaryDTO beneficiary, NikshayEnrollResult result,
 			NikshayPhaseRun run) {
 		Long benRegId = beneficiary.getBeneficiaryId();
 		NikshayBeneficiaryType type = beneficiary.getBeneficiaryType();
 		Long indexId = beneficiary.getIndexBeneficiaryId();
-		String note = result.getLinkStatus() == NikshayLinkStatus.NEW ? null
-				: result.getLinkStatus() + " (stage '" + result.getStageFound() + "')";
+		String enrolledAs = type == NikshayBeneficiaryType.CONTACT ? "TPT contact"
+				: type == NikshayBeneficiaryType.ALL_NEGATIVE ? "non-presumptive" : "presumptive index";
+		String note = "Enrolled as " + enrolledAs;
+		if (result.getLinkStatus() != NikshayLinkStatus.NEW) {
+			note = note + "; " + result.getLinkStatus() + " (stage '" + result.getStageFound() + "')";
+		}
 		if (result.getMatchNote() != null) {
 			note = note + "; " + result.getMatchNote();
 		}
 		phaseStatusService.markDone(benRegId, type, indexId, NikshayPhase.ENROLMENT, result.getNikshayId(),
 				result.getEpisodeId(), note);
 		run.getLogEntries().add(logService.success(run.getContext(), NikshayPhase.ENROLMENT.getLogPhase(), benRegId,
-				result.getNikshayId(), result.getEpisodeId(), note == null ? "Enrolled" : note));
+				result.getNikshayId(), result.getEpisodeId(), note));
 
 		if (result.getLinkStatus() == NikshayLinkStatus.LINKED_NO_ACTION) {
 			String noAction = "Already '" + result.getStageFound() + "' in Ni-kshay: no action";
@@ -869,24 +776,19 @@ public class NikshayIdGenerateService {
 		} else {
 			phaseStatusService.markPending(benRegId, type, indexId, NikshayPhase.XRAY_UPLOAD,
 					"Waits for a completed chest X-ray result");
-			if (type == NikshayBeneficiaryType.ALL_NEGATIVE) {
-				phaseStatusService.markNotApplicable(benRegId, type, indexId, NikshayPhase.NAAT_UPLOAD,
-						"All-negative household: no NAAT");
-			} else {
-				phaseStatusService.markPending(benRegId, type, indexId, NikshayPhase.NAAT_UPLOAD,
-						"Waits for a completed NAAT result, uploaded after the chest X-ray");
-			}
+			phaseStatusService.markPending(benRegId, type, indexId, NikshayPhase.NAAT_UPLOAD,
+					"Waits for a completed NAAT result, uploaded after the chest X-ray");
 		}
 
 		if (type == NikshayBeneficiaryType.INDEX) {
 			phaseStatusService.markPending(benRegId, type, indexId, NikshayPhase.CONTACTS,
-					"Waits for the CONTACTS phase run");
+					"TPT contacts wait for the CONTACTS phase");
 		} else if (type == NikshayBeneficiaryType.CONTACT) {
 			phaseStatusService.markNotApplicable(benRegId, type, indexId, NikshayPhase.CONTACTS,
-					"A contact has no contacts of their own");
+					"A TPT contact has no contacts of their own");
 		} else {
 			phaseStatusService.markNotApplicable(benRegId, type, indexId, NikshayPhase.CONTACTS,
-					"All-negative household: no index patient, so no contacts");
+					"Non-presumptive person: no index patient, so no TPT contacts");
 		}
 	}
 
@@ -1004,6 +906,7 @@ public class NikshayIdGenerateService {
 		contact.setBeneficiaryId(member.getBeneficiaryId());
 		contact.setBeneficiaryType(NikshayBeneficiaryType.CONTACT);
 		contact.setIndexBeneficiaryId(index.getBeneficiaryId());
+		contact.setEnrolStage(NikshayEnrollPayloadBuilder.STAGE_PRESUMPTIVE_OPEN);
 		contact.setHouseoldId(member.getHouseoldId());
 		contact.setFirstName(member.getFirstName());
 		contact.setLastName(member.getLastName());
@@ -1070,7 +973,7 @@ public class NikshayIdGenerateService {
 			ObjectNode payload = payloadBuilder.build(beneficiary, null,
 					sourcePatientId != null || !possibleDuplicates.isEmpty(), sourcePatientId);
 			String patientId = enrollClient.addIndiaTb(session, payload);
-			logger.info("Beneficiary {}: created Ni-kshay ID {}", beneficiary.getBeneficiaryId(), patientId);
+			logger.debug("Beneficiary {}: created Ni-kshay ID {}", beneficiary.getBeneficiaryId(), patientId);
 			return new NikshayEnrollResult(beneficiary.getBeneficiaryId(), patientId, patientId, NikshayLinkStatus.NEW,
 					null, deviceId);
 		}
@@ -1104,7 +1007,7 @@ public class NikshayIdGenerateService {
 			}
 			matchNote = samePerson.size() + " matching Ni-kshay records (" + String.join(", ", ids) + "); used latest "
 					+ existingId;
-			logger.info("Beneficiary {}: {} (stage '{}'), earliest {}", beneficiary.getBeneficiaryId(), matchNote, stage,
+			logger.debug("Beneficiary {}: {} (stage '{}'), earliest {}", beneficiary.getBeneficiaryId(), matchNote, stage,
 					parentId);
 		}
 		boolean outcomeAssigned = existing.path("IsPatientOutcomeAssigned").asBoolean(false);
@@ -1118,7 +1021,7 @@ public class NikshayIdGenerateService {
 			// Cases 2.2, 2.4, 2.6: new episode under the earliest record (parent ID)
 			ObjectNode payload = payloadBuilder.build(beneficiary, parentId, true, sourcePatientId);
 			String episodeId = enrollClient.addIndiaTb(session, payload);
-			logger.info("Beneficiary {}: created episode {} under Ni-kshay ID {} (stage '{}')",
+			logger.debug("Beneficiary {}: created episode {} under Ni-kshay ID {} (stage '{}')",
 					beneficiary.getBeneficiaryId(), episodeId, parentId, stage);
 			NikshayEnrollResult result = new NikshayEnrollResult(beneficiary.getBeneficiaryId(), parentId, episodeId,
 					linkStatus, stage, deviceId);
@@ -1126,7 +1029,7 @@ public class NikshayIdGenerateService {
 			return result;
 		}
 		// Case 2.1 (use the existing record), 2.3 and 2.5 (no action, ID only)
-		logger.info("Beneficiary {}: linked to existing Ni-kshay ID {} as {} (stage '{}')",
+		logger.debug("Beneficiary {}: linked to existing Ni-kshay ID {} as {} (stage '{}')",
 				beneficiary.getBeneficiaryId(), existingId, linkStatus, stage);
 		NikshayEnrollResult result = new NikshayEnrollResult(beneficiary.getBeneficiaryId(), existingId, existingId,
 				linkStatus, stage, deviceId);
@@ -1237,7 +1140,7 @@ public class NikshayIdGenerateService {
 				logger.warn("Beneficiary {}: Ni-kshay ID {} not saved on the beneficiary, identity record not found",
 						result.getBeneficiaryId(), result.getNikshayId());
 			} else {
-				logger.info("Beneficiary {}: Ni-kshay ID {} saved", result.getBeneficiaryId(), result.getNikshayId());
+				logger.debug("Beneficiary {}: Ni-kshay ID {} saved", result.getBeneficiaryId(), result.getNikshayId());
 			}
 		} catch (Exception e) {
 			logger.error("Beneficiary {}: could not save Ni-kshay ID {} / episode {}", result.getBeneficiaryId(),

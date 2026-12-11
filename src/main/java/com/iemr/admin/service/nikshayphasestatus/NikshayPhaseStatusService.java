@@ -60,6 +60,10 @@ public class NikshayPhaseStatusService {
 	// longer retried automatically
 	private static final int MAX_AUTO_ATTEMPTS = 3;
 
+	private static final String TRANSFER_READY_NOTE = "Tests uploaded; waits for the transfer out run";
+
+	private static final String TRANSFER_HELD_NOTE = NikshayPhaseStatusRepository.TRANSFER_HELD_NOTE;
+
 	@Autowired
 	private NikshayPhaseStatusRepository phaseStatusRepository;
 
@@ -134,12 +138,11 @@ public class NikshayPhaseStatusService {
 	}
 
 	/**
-	 * Records TRANSFER_OUT as PENDING once both test uploads are DONE or NOT_APPLICABLE and
-	 * the beneficiary has no TRANSFER_OUT row yet (a later test upload, e.g. a Rif result,
-	 * leaves it as it is). An index patient also waits until contacts are added and each
-	 * contact's own X-ray and sputum uploads are finished. The transfer out run decides
-	 * whether the beneficiary is actually transferred. A contact's completion also retries
-	 * the index patient.
+	 * Records TRANSFER_OUT as PENDING once this person's own chest X-ray and sputum uploads
+	 * are DONE or NOT_APPLICABLE, and they have no TRANSFER_OUT row yet. A contact is
+	 * transferred once that contact's own tests are finished, and does not wait for the
+	 * index. A TB-positive person waits while a contact is still pending, until more than
+	 * two days after diagnosis, then transfers. A contact's completion also checks the index.
 	 */
 	public void markTransferOutIfTestsDone(Long benRegId, NikshayBeneficiaryType type, Long indexBenRegId) {
 		openTransferIfReady(benRegId, type, indexBenRegId);
@@ -158,15 +161,49 @@ public class NikshayPhaseStatusService {
 			if (!testsSettled(benRegId)) {
 				return;
 			}
-			if (type == NikshayBeneficiaryType.INDEX && !contactsSettled(benRegId)) {
+			if (indexHeldForContacts(benRegId, type)) {
+				markPending(benRegId, type, indexBenRegId, NikshayPhase.TRANSFER_OUT, TRANSFER_HELD_NOTE);
 				return;
 			}
 		} catch (Exception e) {
 			logger.error("Beneficiary {}: could not read the test upload statuses", benRegId, e);
 			return;
 		}
-		markPending(benRegId, type, indexBenRegId, NikshayPhase.TRANSFER_OUT,
-				"Tests uploaded; waits for the transfer out run");
+		markPending(benRegId, type, indexBenRegId, NikshayPhase.TRANSFER_OUT, TRANSFER_READY_NOTE);
+	}
+
+	/**
+	 * Opens a transfer row for up to limit enrolled people whose own tests are already
+	 * finished, including a contact. An index still inside two days of diagnosis with a
+	 * contact pending is stored as PENDING with that reason, and is not sent until the wait
+	 * is over. A failed transfer stays FAILED with its failure reason.
+	 */
+	public void openTransfersForFinishedTests(int limit) {
+		if (limit <= 0) {
+			return;
+		}
+		for (NikshayPhaseCandidate candidate : phaseStatusRepository.findReadyForTransfer(limit)) {
+			markPending(candidate.getBenRegId(), candidate.getBeneficiaryType(), candidate.getIndexBenRegId(),
+					NikshayPhase.TRANSFER_OUT, TRANSFER_READY_NOTE);
+		}
+		for (NikshayPhaseCandidate candidate : phaseStatusRepository.findHeldForTransfer(limit)) {
+			boolean release = phaseStatusRepository.diagnosedMoreThanTwoDaysAgo(candidate.getBenRegId());
+			markPending(candidate.getBenRegId(), candidate.getBeneficiaryType(), candidate.getIndexBenRegId(),
+					NikshayPhase.TRANSFER_OUT, release ? TRANSFER_READY_NOTE : TRANSFER_HELD_NOTE);
+		}
+		for (NikshayPhaseCandidate candidate : phaseStatusRepository.findHeldTransferRows(limit)) {
+			if (contactsSettled(candidate.getBenRegId())
+					|| phaseStatusRepository.diagnosedMoreThanTwoDaysAgo(candidate.getBenRegId())) {
+				markPending(candidate.getBenRegId(), candidate.getBeneficiaryType(), candidate.getIndexBenRegId(),
+						NikshayPhase.TRANSFER_OUT, TRANSFER_READY_NOTE);
+			}
+		}
+	}
+
+	// Own tests are finished, and a contact is still pending inside two days of diagnosis.
+	private boolean indexHeldForContacts(Long benRegId, NikshayBeneficiaryType type) {
+		return type == NikshayBeneficiaryType.INDEX && !contactsSettled(benRegId)
+				&& !phaseStatusRepository.diagnosedMoreThanTwoDaysAgo(benRegId);
 	}
 
 	private boolean testsSettled(Long benRegId) {
@@ -182,7 +219,7 @@ public class NikshayPhaseStatusService {
 		return true;
 	}
 
-	// Contacts added, and every contact's X-ray and sputum uploads finished
+	// Contacts added, and every contact's own chest X-ray and sputum finished.
 	private boolean contactsSettled(Long indexBenRegId) {
 		List<Long> ids = new ArrayList<>();
 		ids.add(indexBenRegId);

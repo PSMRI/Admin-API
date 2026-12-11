@@ -37,6 +37,14 @@ public interface NikshayTestPayloadBuilder {
 	NikshayTestType getTestType();
 
 	/**
+	 * Whether this result text is one of the interpretations this test type sends.
+	 * An error or invalid wording that maps is uploaded; one that does not map waits for a retest.
+	 */
+	default boolean mapsResult(String result) {
+		return false;
+	}
+
+	/**
 	 * The payload for one result, tested on the given device's facility. Throws
 	 * NikshayApiException when a value Ni-kshay needs is missing or can't be mapped.
 	 */

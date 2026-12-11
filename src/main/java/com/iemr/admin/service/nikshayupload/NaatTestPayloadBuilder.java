@@ -21,26 +21,44 @@
 */
 package com.iemr.admin.service.nikshayupload;
 
+import java.util.HashMap;
 import java.util.Map;
 
 import org.springframework.stereotype.Component;
 
-
 /**
  * TrueNat (MTB) payload for Ni-kshay's AddDiagnosticsTest: type "Truenat (MTB)".
- * Invalid / error runs are closed and retested by FLW-API, so only detected / not
- * detected results reach the upload.
+ * FinalInterpretation is one of the five values on the Ni-kshay form: M.Tb. detected,
+ * M.Tb. not detected, Error, Invalid, DNA extraction error.
  */
 @Component
 public class NaatTestPayloadBuilder extends DiagnosticsTestPayloadBuilder {
 
-	// Ni-kshay final interpretation values (programme's mapping table)
+	// Exact option values from the Ni-kshay MTB Final Interpretation list
 	static final String DETECTED = "M.Tb. detected";
 	static final String NOT_DETECTED = "M.Tb. not detected";
+	static final String ERROR = "Error";
+	static final String INVALID = "Invalid";
+	static final String DNA_EXTRACTION_ERROR = "DNA extraction error";
 
-	private static final Map<String, String> INTERPRETATIONS = Map.of(
-			"tb positive", DETECTED,
-			"tb negative", NOT_DETECTED);
+	// Keys are the normalized AMRIT result text (lower case, hyphens as spaces)
+	private static final Map<String, String> INTERPRETATIONS = new HashMap<>();
+	static {
+		INTERPRETATIONS.put("tb positive", DETECTED);
+		INTERPRETATIONS.put("mtb detected", DETECTED);
+		INTERPRETATIONS.put("m.tb detected", DETECTED);
+		INTERPRETATIONS.put("m.tb. detected", DETECTED);
+		// TB is present. Rif resistance is a separate MTB-RIF order.
+		INTERPRETATIONS.put("dr tb", DETECTED);
+		INTERPRETATIONS.put("non dr tb", DETECTED);
+		INTERPRETATIONS.put("tb negative", NOT_DETECTED);
+		INTERPRETATIONS.put("mtb not detected", NOT_DETECTED);
+		INTERPRETATIONS.put("m.tb not detected", NOT_DETECTED);
+		INTERPRETATIONS.put("m.tb. not detected", NOT_DETECTED);
+		INTERPRETATIONS.put("error", ERROR);
+		INTERPRETATIONS.put("invalid", INVALID);
+		INTERPRETATIONS.put("dna extraction error", DNA_EXTRACTION_ERROR);
+	}
 
 	@Override
 	public NikshayTestType getTestType() {

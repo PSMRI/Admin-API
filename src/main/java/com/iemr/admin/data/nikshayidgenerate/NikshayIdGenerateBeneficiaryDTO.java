@@ -74,6 +74,9 @@ public class NikshayIdGenerateBeneficiaryDTO {
 
 	// INDEX, CONTACT or ALL_NEGATIVE, for the phase status (nikshay_beneficiary_phase_status)
 	private NikshayBeneficiaryType beneficiaryType;
+	// Ni-kshay Stage sent on AddIndiaTB. Index and TPT contacts use PRESUMPTIVE_OPEN.
+	// A person who is not TB-positive uses NOT_PRESUMPTIVE.
+	private String enrolStage;
 	// For a CONTACT: the BenRegId of their index patient
 	private Long indexBeneficiaryId;
 

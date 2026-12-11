@@ -37,7 +37,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.iemr.admin.data.nikshay.NikshayJobHistoryLog;
 import com.iemr.admin.data.nikshayidgenerate.NikshayErroredBeneficiaryDTO;
 import com.iemr.admin.data.nikshayphasestatus.NikshayPhase;
 import com.iemr.admin.data.nikshayphasestatus.NikshayRunMode;
@@ -89,18 +88,18 @@ public class NikshayPhaseController {
 		}
 	}
 
-	@Operation(summary = "Run the whole Ni-kshay job now, as the cron does: ENROLMENT, XRAY_UPLOAD, NAAT_UPLOAD, "
-			+ "CONTACTS, the contacts' XRAY_UPLOAD and NAAT_UPLOAD, then TRANSFER_OUT; returns the JOB summary row")
+	@Operation(summary = "Start the whole Ni-kshay job now and return once it is accepted. The phases keep running "
+			+ "after this response. A job that is already running answers 409.")
 	@PostMapping(value = "/job/run")
 	public ResponseEntity<?> runJob(HttpServletRequest request) {
 		try {
-			NikshayJobHistoryLog summary = phaseJob.runAllPhases(context(request));
-			return ResponseEntity.ok(summary != null ? summary : "Job ran; its summary could not be saved (see the log)");
+			phaseJob.trigger(context(request));
+			return ResponseEntity.ok("Ni-kshay job triggered");
 		} catch (IllegalStateException e) {
 			return ResponseEntity.status(409).body(e.getMessage());
 		} catch (Exception e) {
-			logger.error("Error running the Ni-kshay job", e);
-			return ResponseEntity.status(500).body("Could not run the Ni-kshay job");
+			logger.error("Error triggering the Ni-kshay job", e);
+			return ResponseEntity.status(500).body("Could not trigger the Ni-kshay job");
 		}
 	}
 

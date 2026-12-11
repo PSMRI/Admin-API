@@ -100,7 +100,8 @@ public class NikshayPhaseStatusRepository {
 	// attempts < :maxAttempts. Other failures wait for a reprocess, which sets the row back to
 	// PENDING. Every phase needs the beneficiary's ENROLMENT to be DONE. Oldest change first.
 
-	// CONTACTS: index patients waiting to have their household contacts added.
+	// CONTACTS: index patients whose enrolment is done and whose TPT contacts are still to add.
+	// Chest X-ray and sputum do not hold this up; those uploads have their own phases.
 	private static final String WAITING_FOR_CONTACTS_SQL = """
 			SELECT ps.ben_reg_id, ps.beneficiary_id, ps.beneficiary_type, ps.index_ben_reg_id, ps.status
 			FROM db_iemr.nikshay_beneficiary_phase_status ps
@@ -109,16 +110,6 @@ public class NikshayPhaseStatusRepository {
 			 AND enrolment.phase = 'ENROLMENT'
 			 AND enrolment.status = 'DONE'
 			WHERE ps.phase = 'CONTACTS'
-			  AND EXISTS (SELECT 1
-			              FROM db_iemr.nikshay_beneficiary_phase_status xray
-			              WHERE xray.ben_reg_id = ps.ben_reg_id
-			                AND xray.phase = 'XRAY_UPLOAD'
-			                AND xray.status IN ('DONE', 'NOT_APPLICABLE'))
-			  AND EXISTS (SELECT 1
-			              FROM db_iemr.nikshay_beneficiary_phase_status naat
-			              WHERE naat.ben_reg_id = ps.ben_reg_id
-			                AND naat.phase = 'NAAT_UPLOAD'
-			                AND naat.status IN ('DONE', 'NOT_APPLICABLE'))
 			  AND (ps.status IN ('PENDING', 'IN_PROGRESS')
 			       OR (ps.status = 'FAILED'
 			           AND (ps.failure_reason IN ('MANDATORY_FIELD_MISSING', 'TEST_RESULT_INVALID')
@@ -195,9 +186,10 @@ public class NikshayPhaseStatusRepository {
 			LIMIT :limit
 			""";
 
-	// NAAT_UPLOAD: the same as XRAY_UPLOAD for TrueNat results (MTB and MDR_RIF orders), and
-	// only once the chest X-ray is uploaded: the beneficiary's XRAY_UPLOAD is DONE or
-	// NOT_APPLICABLE, or they have no X-ray order at all.
+	// NAAT_UPLOAD: TrueNat results (MTB, MTB_PLUS and MDR_RIF), once the chest X-ray is
+	// uploaded: XRAY_UPLOAD is DONE or NOT_APPLICABLE, or there is no X-ray order. A row
+	// already marked not applicable is picked again when a completed result has text,
+	// including a non-presumptive person. Diagnosed or on treatment stays not applicable.
 	private static final String WAITING_FOR_NAAT_UPLOAD_SQL = """
 			SELECT ps.ben_reg_id, ps.beneficiary_id, ps.beneficiary_type, ps.index_ben_reg_id, ps.status
 			FROM db_iemr.nikshay_beneficiary_phase_status ps
@@ -217,13 +209,13 @@ public class NikshayPhaseStatusRepository {
 			                 JOIN db_iemr.tb_diagnostic_result r
 			                   ON r.external_order_id = o.external_order_id AND r.deleted = 0
 			                 WHERE o.beneficiary_id = ps.beneficiary_id
-			                   AND o.order_type IN ('MTB', 'MDR_RIF')
+			                   AND o.order_type IN ('MTB', 'MTB_PLUS', 'MDR_RIF')
 			                   AND o.status = 'COMPLETED' AND o.deleted = 0
 			                   AND NULLIF(TRIM(r.result_summary), '') IS NOT NULL)
 			          OR EXISTS (SELECT 1
 			                     FROM db_iemr.tb_diagnostic_order o
 			                     WHERE o.beneficiary_id = ps.beneficiary_id
-			                       AND o.order_type IN ('MTB', 'MDR_RIF')
+			                       AND o.order_type IN ('MTB', 'MTB_PLUS', 'MDR_RIF')
 			                       AND o.deleted = 0
 			                       AND o.status IN ('CLOSED', 'REFUSED'))))
 			    OR
@@ -233,7 +225,7 @@ public class NikshayPhaseStatusRepository {
 			                 JOIN db_iemr.tb_diagnostic_result r
 			                   ON r.external_order_id = o.external_order_id AND r.deleted = 0
 			                 WHERE o.beneficiary_id = ps.beneficiary_id
-			                   AND o.order_type IN ('MTB', 'MDR_RIF')
+			                   AND o.order_type IN ('MTB', 'MTB_PLUS', 'MDR_RIF')
 			                   AND o.status = 'COMPLETED' AND o.deleted = 0
 			                   AND NULLIF(TRIM(r.result_summary), '') IS NOT NULL
 			                   AND LOWER(TRIM(r.result_summary)) NOT LIKE 'error%'
@@ -243,6 +235,17 @@ public class NikshayPhaseStatusRepository {
 			                                   WHERE j.reference_id COLLATE utf8mb4_unicode_ci
 			                                         = o.external_order_id COLLATE utf8mb4_unicode_ci
 			                                     AND j.status = 'SUCCESS')))
+			    OR
+			    (ps.status = 'NOT_APPLICABLE'
+			     AND IFNULL(ps.error_detail, '') NOT LIKE 'Already %'
+			     AND EXISTS (SELECT 1
+			                 FROM db_iemr.tb_diagnostic_order o
+			                 JOIN db_iemr.tb_diagnostic_result r
+			                   ON r.external_order_id = o.external_order_id AND r.deleted = 0
+			                 WHERE o.beneficiary_id = ps.beneficiary_id
+			                   AND o.order_type IN ('MTB', 'MTB_PLUS', 'MDR_RIF')
+			                   AND o.status = 'COMPLETED' AND o.deleted = 0
+			                   AND NULLIF(TRIM(r.result_summary), '') IS NOT NULL))
 			  )
 			  AND (EXISTS (SELECT 1
 			               FROM db_iemr.nikshay_beneficiary_phase_status xray
@@ -263,10 +266,16 @@ public class NikshayPhaseStatusRepository {
 			LIMIT :limit
 			""";
 
+	// Written on TRANSFER_OUT while an index still waits for a contact, inside two days of diagnosis.
+	// The transfer pick leaves this note alone. No diagnosis tables are joined to decide that.
+	public static final String TRANSFER_HELD_NOTE =
+			"Tests uploaded; waits up to 2 days after diagnosis while a contact is still pending";
+
 	// TRANSFER_OUT: beneficiaries whose X-ray and NAAT uploads are both DONE or NOT_APPLICABLE.
 	// Besides the usual waiting rule, a row FAILED with DESIGNATED_PHI_NOT_MAPPED is tried
 	// again every run, so the transfer goes once the village's designated PHI is added.
-	// Who is actually transferred is decided by the transfer out run.
+	// A PENDING row with TRANSFER_HELD_NOTE is left for a later run. Who is actually
+	// transferred is decided by the transfer out run.
 	private static final String WAITING_FOR_TRANSFER_OUT_SQL = """
 			SELECT ps.ben_reg_id, ps.beneficiary_id, ps.beneficiary_type, ps.index_ben_reg_id, ps.status
 			FROM db_iemr.nikshay_beneficiary_phase_status ps
@@ -289,7 +298,117 @@ public class NikshayPhaseStatusRepository {
 			                                      'DESIGNATED_PHI_NOT_MAPPED')
 			                OR (ps.failure_reason IN ('NIKSHAY_UNAVAILABLE', 'LOGIN_REJECTED')
 			                    AND ps.attempts < :maxAttempts))))
+			  AND NOT (ps.status = 'PENDING' AND ps.error_detail = '"""
+			+ TRANSFER_HELD_NOTE + """
+			')
 			ORDER BY ps.updated_at, ps.id
+			LIMIT :limit
+			""";
+
+	// A TB-positive result: "M. Tb detected" or "TB Positive", same as the enrolment pick.
+	private static String positiveSummary(String column) {
+		return "((LOWER(IFNULL(" + column + ", '')) LIKE '%detect%' "
+				+ "AND LOWER(IFNULL(" + column + ", '')) NOT LIKE '%not detect%') "
+				+ "OR LOWER(TRIM(IFNULL(" + column + ", ''))) = 'tb positive')";
+	}
+
+	// Earliest time this person was diagnosed: a positive NAAT result, a confirmed-case row,
+	// a suspected row marked confirmed or sputum-positive, or a positive TrueNat on the form.
+	private static String diagnosedAt(String benRegId) {
+		return "(SELECT MIN(src.diagnosed_at) FROM ("
+				+ "SELECT MIN(pr.created_date) AS diagnosed_at "
+				+ "FROM db_iemr.tb_diagnostic_order po "
+				+ "JOIN db_iemr.tb_diagnostic_result pr "
+				+ "  ON pr.external_order_id = po.external_order_id AND pr.deleted = 0 "
+				+ "JOIN db_identity.m_beneficiaryregidmapping pm "
+				+ "  ON pm.BeneficiaryID = po.beneficiary_id AND pm.Deleted = 0 "
+				+ "WHERE pm.BenRegId = " + benRegId + " "
+				+ "AND po.order_type IN ('MTB', 'MTB_PLUS') AND po.status = 'COMPLETED' "
+				+ "AND (po.deleted = 0 OR po.deleted IS NULL) AND " + positiveSummary("pr.result_summary") + " "
+				+ "UNION ALL "
+				+ "SELECT MIN(c.created_at) FROM db_iemr.tb_confirmed_cases c "
+				+ "WHERE c.benRegID = " + benRegId + " "
+				+ "UNION ALL "
+				+ "SELECT MIN(s.created_date) FROM db_iemr.tb_suspected s "
+				+ "WHERE (s.benRegID = " + benRegId + " OR s.ben_id = " + benRegId + ") "
+				+ "AND (IFNULL(s.is_tb_confirmed, 0) = 1 OR IFNULL(s.is_confirmed, 0) = 1 "
+				+ "OR " + positiveSummary("s.sputum_test_result") + ") "
+				+ "UNION ALL "
+				+ "SELECT MIN(f.created_date) FROM db_iemr.tb_stoptb_diagnostics f "
+				+ "WHERE f.ben_reg_id = " + benRegId + " AND f.deleted = 0 AND "
+				+ positiveSummary("f.truenat_result") + ") src)";
+	}
+
+	// Contacts added, and every contact's own chest X-ray and sputum finished.
+	// Reads only nikshay_beneficiary_phase_status.
+	private static String contactsSettled(String benRegId) {
+		return "(EXISTS (SELECT 1 FROM db_iemr.nikshay_beneficiary_phase_status contacts "
+				+ "WHERE contacts.ben_reg_id = " + benRegId + " AND contacts.phase = 'CONTACTS' "
+				+ "AND contacts.status IN ('DONE', 'NOT_APPLICABLE')) "
+				+ "AND NOT EXISTS (SELECT 1 FROM db_iemr.nikshay_beneficiary_phase_status contact "
+				+ "WHERE contact.index_ben_reg_id = " + benRegId + " "
+				+ "AND contact.phase = 'ENROLMENT' AND contact.beneficiary_type = 'CONTACT' "
+				+ "AND (NOT EXISTS (SELECT 1 FROM db_iemr.nikshay_beneficiary_phase_status cx "
+				+ "WHERE cx.ben_reg_id = contact.ben_reg_id AND cx.phase = 'XRAY_UPLOAD' "
+				+ "AND cx.status IN ('DONE', 'NOT_APPLICABLE')) "
+				+ "OR NOT EXISTS (SELECT 1 FROM db_iemr.nikshay_beneficiary_phase_status cn "
+				+ "WHERE cn.ben_reg_id = contact.ben_reg_id AND cn.phase = 'NAAT_UPLOAD' "
+				+ "AND cn.status IN ('DONE', 'NOT_APPLICABLE')))))";
+	}
+
+	// Enrolled people whose own tests are finished and who have no transfer row yet.
+	// A contact is included once that contact's own tests are finished. A TB-positive
+	// person waits for pending contacts until two days after diagnosis, then transfers.
+	private static final String READY_FOR_TRANSFER_SQL = """
+			SELECT e.ben_reg_id, e.beneficiary_id, e.beneficiary_type, e.index_ben_reg_id, e.status
+			FROM db_iemr.nikshay_beneficiary_phase_status e
+			JOIN db_iemr.nikshay_beneficiary_phase_status xray
+			  ON xray.ben_reg_id = e.ben_reg_id
+			 AND xray.phase = 'XRAY_UPLOAD'
+			 AND xray.status IN ('DONE', 'NOT_APPLICABLE')
+			JOIN db_iemr.nikshay_beneficiary_phase_status naat
+			  ON naat.ben_reg_id = e.ben_reg_id
+			 AND naat.phase = 'NAAT_UPLOAD'
+			 AND naat.status IN ('DONE', 'NOT_APPLICABLE')
+			WHERE e.phase = 'ENROLMENT'
+			  AND e.status = 'DONE'
+			  AND NOT EXISTS (SELECT 1
+			                  FROM db_iemr.nikshay_beneficiary_phase_status transfer
+			                  WHERE transfer.ben_reg_id = e.ben_reg_id
+			                    AND transfer.phase = 'TRANSFER_OUT')
+			  AND (e.beneficiary_type <> 'INDEX'
+			       OR """
+			+ contactsSettled("e.ben_reg_id") + """
+			      )
+			ORDER BY e.updated_at, e.id
+			LIMIT :limit
+			""";
+
+	// A TB-positive person whose own tests are finished, who has no transfer row yet, and who
+	// is still inside two days of diagnosis with a contact pending. Recorded as PENDING so the
+	// status list shows the wait; the transfer query leaves the row until the wait is over.
+	private static final String HELD_FOR_TRANSFER_SQL = """
+			SELECT e.ben_reg_id, e.beneficiary_id, e.beneficiary_type, e.index_ben_reg_id, e.status
+			FROM db_iemr.nikshay_beneficiary_phase_status e
+			JOIN db_iemr.nikshay_beneficiary_phase_status xray
+			  ON xray.ben_reg_id = e.ben_reg_id
+			 AND xray.phase = 'XRAY_UPLOAD'
+			 AND xray.status IN ('DONE', 'NOT_APPLICABLE')
+			JOIN db_iemr.nikshay_beneficiary_phase_status naat
+			  ON naat.ben_reg_id = e.ben_reg_id
+			 AND naat.phase = 'NAAT_UPLOAD'
+			 AND naat.status IN ('DONE', 'NOT_APPLICABLE')
+			WHERE e.phase = 'ENROLMENT'
+			  AND e.status = 'DONE'
+			  AND e.beneficiary_type = 'INDEX'
+			  AND NOT EXISTS (SELECT 1
+			                  FROM db_iemr.nikshay_beneficiary_phase_status transfer
+			                  WHERE transfer.ben_reg_id = e.ben_reg_id
+			                    AND transfer.phase = 'TRANSFER_OUT')
+			  AND NOT """
+			+ contactsSettled("e.ben_reg_id") + """
+			
+			ORDER BY e.updated_at, e.id
 			LIMIT :limit
 			""";
 
@@ -340,7 +459,7 @@ public class NikshayPhaseStatusRepository {
 			SELECT COUNT(*)
 			FROM db_iemr.tb_diagnostic_order o
 			WHERE o.beneficiary_id = :beneficiaryId
-			  AND o.order_type IN ('MTB', 'MDR_RIF')
+			  AND o.order_type IN ('MTB', 'MTB_PLUS', 'MDR_RIF')
 			  AND o.deleted = 0
 			""";
 
@@ -499,6 +618,35 @@ public class NikshayPhaseStatusRepository {
 		return findWaiting(WAITING_FOR_TRANSFER_OUT_SQL, maxAttempts, limit);
 	}
 
+	/** Enrolled people whose own tests are finished and who have no transfer row yet. */
+	public List<NikshayPhaseCandidate> findReadyForTransfer(int limit) {
+		return new NamedParameterJdbcTemplate(dataSource).query(READY_FOR_TRANSFER_SQL,
+				new MapSqlParameterSource("limit", limit), (rs, rowNum) -> mapCandidate(rs));
+	}
+
+	/** Indexes whose own tests are finished and who still wait on a contact inside two days. */
+	public List<NikshayPhaseCandidate> findHeldForTransfer(int limit) {
+		return new NamedParameterJdbcTemplate(dataSource).query(HELD_FOR_TRANSFER_SQL,
+				new MapSqlParameterSource("limit", limit), (rs, rowNum) -> mapCandidate(rs));
+	}
+
+	/** Transfer rows already stored with the held note. No join. */
+	public List<NikshayPhaseCandidate> findHeldTransferRows(int limit) {
+		String sql = """
+				SELECT ben_reg_id, beneficiary_id, beneficiary_type, index_ben_reg_id, status
+				FROM db_iemr.nikshay_beneficiary_phase_status
+				WHERE phase = 'TRANSFER_OUT'
+				  AND status = 'PENDING'
+				  AND error_detail = :note
+				ORDER BY updated_at, id
+				LIMIT :limit
+				""";
+		MapSqlParameterSource params = new MapSqlParameterSource();
+		params.addValue("note", TRANSFER_HELD_NOTE);
+		params.addValue("limit", limit);
+		return new NamedParameterJdbcTemplate(dataSource).query(sql, params, (rs, rowNum) -> mapCandidate(rs));
+	}
+
 	/** Whether the beneficiary (BeneficiaryID) has a chest X-ray order (see HAS_XRAY_ORDER_SQL). */
 	public boolean hasXrayOrder(Long beneficiaryId) {
 		Integer count = new NamedParameterJdbcTemplate(dataSource).queryForObject(HAS_XRAY_ORDER_SQL,
@@ -511,6 +659,18 @@ public class NikshayPhaseStatusRepository {
 		Integer count = new NamedParameterJdbcTemplate(dataSource).queryForObject(HAS_NAAT_ORDER_SQL,
 				new MapSqlParameterSource("beneficiaryId", beneficiaryId), Integer.class);
 		return count != null && count > 0;
+	}
+
+	/**
+	 * True when this person's earliest diagnosis time is more than two days ago.
+	 * No diagnosis time returns false, so a TB-positive person keeps waiting for contacts.
+	 */
+	public boolean diagnosedMoreThanTwoDaysAgo(Long benRegId) {
+		String sql = "SELECT CASE WHEN " + diagnosedAt(":benRegId")
+				+ " < NOW() - INTERVAL 2 DAY THEN 1 ELSE 0 END";
+		Integer flag = new NamedParameterJdbcTemplate(dataSource).queryForObject(sql,
+				new MapSqlParameterSource("benRegId", benRegId), Integer.class);
+		return flag != null && flag == 1;
 	}
 
 	/** BenRegIds enrolled as contacts of this index patient. */

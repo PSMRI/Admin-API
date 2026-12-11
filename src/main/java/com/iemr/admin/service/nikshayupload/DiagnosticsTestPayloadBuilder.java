@@ -55,6 +55,11 @@ public abstract class DiagnosticsTestPayloadBuilder implements NikshayTestPayloa
 	/** EMR Lite result summary (lower case, single spaces, hyphens treated as spaces) -> Ni-kshay final interpretation. */
 	protected abstract Map<String, String> interpretations();
 
+	@Override
+	public boolean mapsResult(String result) {
+		return interpretations().containsKey(normalize(result));
+	}
+
 	/** Ni-kshay's ReasonForTesting: "TB Screening" unless the test type says otherwise. */
 	protected String reasonForTesting() {
 		return "TB Screening";
