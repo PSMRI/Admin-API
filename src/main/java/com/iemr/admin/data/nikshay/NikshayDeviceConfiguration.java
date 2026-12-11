@@ -17,10 +17,9 @@ import jakarta.persistence.Transient;
 import lombok.Data;
 
 /**
- * One TBMJA camp device (device_name NAAT or XRAY) and the Ni-kshay PHI login created for
- * it. The Ni-kshay job logs in with the device of the beneficiary's village:
- * the NAAT device for ID generation, NAAT results, contacts and transfer out,
- * the XRAY device for X-ray results.
+ * One camp device (device_name NAAT or XRAY) and the Ni-kshay PHI login created for
+ * it. The Ni-kshay job logs in with the village's NAAT device for enrolment, chest
+ * X-ray, sputum, contacts and transfer out.
  *
  * The password is stored AES encrypted (see NikshayPasswordCipher) and has no
  * {@link Expose}, so it is never part of toString() or any API response.

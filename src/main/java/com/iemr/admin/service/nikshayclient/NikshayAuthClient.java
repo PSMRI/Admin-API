@@ -71,7 +71,6 @@ public class NikshayAuthClient {
 					"Ni-kshay login refused: portal env is '" + portalEnv
 							+ "'. Only uat (https://beta.nikshay.in) and production (https://www.nikshay.in) are allowed");
 		}
-		logger.info("Ni-kshay login for {} via Java HTTP ({}, {})", username, env, expectedOrigin);
 		NikshayDirectLogin.LoggedIn loggedIn = new NikshayDirectLogin(env).login(username, password);
 		if (loggedIn.getOrigin() == null || !loggedIn.getOrigin().startsWith(expectedOrigin)) {
 			throw new NikshayLoginException(NikshayFailureReason.LOGIN_REJECTED,
@@ -79,7 +78,7 @@ public class NikshayAuthClient {
 		}
 		HttpClient client = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT)
 				.followRedirects(HttpClient.Redirect.NORMAL).build();
-		logger.info("Ni-kshay login succeeded for {} at {}", username, loggedIn.getOrigin());
+		logger.info("Ni-kshay login succeeded ({})", env);
 		return new NikshaySession(client, loggedIn.getOrigin(), username, loggedIn.getCookieHeader());
 	}
 }

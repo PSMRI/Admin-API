@@ -32,7 +32,7 @@ public class NaatResultDTO implements NikshayTestResult {
 	private Long beneficiaryId;
 	private Long benRegId;
 	private String nikshayId;
-	// Household village (i_householddetails.villageid), the same id enrolment uses
+	// Household village, or the current address village when the person has no household
 	private Integer villageId;
 	private String village;
 	// Name of that id in m_nikshay_village

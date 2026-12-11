@@ -39,13 +39,13 @@ public interface DiagnosticOrderRepo extends CrudRepository<DiagnosticOrder, Lon
 	// Completed MTB orders with their result, joined on externalOrderId (see DiagnosticResult).
 	// Ni-kshay ID comes from db_identity: BeneficiaryID -> BenRegId
 	// (m_beneficiaryregidmapping) -> details (i_beneficiarymapping). The village is the latest
-	// household village (i_householddetails.villageid), the same id enrolment uses, not
-	// CurrVillageId. LEFT JOINs, so a beneficiary whose identity hasn't synced still returns
+	// household village when the person has one, otherwise the current address village.
+	// LEFT JOINs, so a beneficiary whose identity hasn't synced still returns
 	// its result, with those fields null. nv gives the Ni-kshay name for that village ID.
 	// The Ni-kshay state code is taken from the village's own hierarchy, not from CurrStateId:
 	// that is an AMRIT m_state ID, and the same number is a different state in m_nikshay_state.
 	@Query(" SELECT new com.iemr.admin.data.nikshayupload.NaatResultDTO(o.beneficiaryId, rm.benRegId, d.nikshayId, "
-			+ " hh.villageId, nv.villageName, nv.villageName, a.currStateId, ns.nikshayCode, "
+			+ " COALESCE(hh.villageId, a.currVillageId), nv.villageName, nv.villageName, a.currStateId, ns.nikshayCode, "
 			+ " nf.facilityName, nf.nikshayCode, o.visitCode, o.vanID, o.externalOrderId, r.resultSummary, "
 			+ " r.tbPresence, o.createdDate, r.createdDate) "
 			+ " FROM DiagnosticOrder o "
@@ -62,19 +62,19 @@ public interface DiagnosticOrderRepo extends CrudRepository<DiagnosticOrder, Lon
 			+ "   SELECT MAX(h2.id) FROM NikshayHousehold h2 "
 			+ "   WHERE h2.houseoldId = mem.houseoldId "
 			+ "     AND (h2.deleted = false OR h2.deleted IS NULL)) "
-			+ " LEFT JOIN NikshayVillage nv ON nv.nikshayVillageID = hh.villageId AND nv.deleted = false "
+			+ " LEFT JOIN NikshayVillage nv ON nv.nikshayVillageID = COALESCE(hh.villageId, a.currVillageId) AND nv.deleted = false "
 			+ " LEFT JOIN NikshayFacility nf ON nf.nikshayFacilityID = nv.nikshayFacilityID AND nf.deleted = false "
 			+ " LEFT JOIN NikshayTU nt ON nt.nikshayTUID = nf.nikshayTUID AND nt.deleted = false "
 			+ " LEFT JOIN NikshayDistrict nd ON nd.nikshayDistrictID = nt.nikshayDistrictID AND nd.deleted = false "
 			+ " LEFT JOIN NikshayState ns ON ns.nikshayStateID = nd.nikshayStateID AND ns.deleted = false "
-			+ " WHERE o.orderType = 'MTB' AND o.status = 'COMPLETED' AND o.deleted = false "
+			+ " WHERE o.orderType IN ('MTB', 'MTB_PLUS') AND o.status = 'COMPLETED' AND o.deleted = false "
 			+ " AND o.beneficiaryId IN :beneficiaryIds "
 			+ " ORDER BY o.beneficiaryId, o.createdDate ")
 	List<NaatResultDTO> findMtbResults(@Param("beneficiaryIds") List<Long> beneficiaryIds);
 
 	// Completed TrueNat Rif resistance (MDR_RIF) orders, joined the same way as findMtbResults.
 	@Query(" SELECT new com.iemr.admin.data.nikshayupload.NaatResultDTO(o.beneficiaryId, rm.benRegId, d.nikshayId, "
-			+ " hh.villageId, nv.villageName, nv.villageName, a.currStateId, ns.nikshayCode, "
+			+ " COALESCE(hh.villageId, a.currVillageId), nv.villageName, nv.villageName, a.currStateId, ns.nikshayCode, "
 			+ " nf.facilityName, nf.nikshayCode, o.visitCode, o.vanID, o.externalOrderId, r.resultSummary, "
 			+ " r.tbPresence, o.createdDate, r.createdDate) "
 			+ " FROM DiagnosticOrder o "
@@ -91,7 +91,7 @@ public interface DiagnosticOrderRepo extends CrudRepository<DiagnosticOrder, Lon
 			+ "   SELECT MAX(h2.id) FROM NikshayHousehold h2 "
 			+ "   WHERE h2.houseoldId = mem.houseoldId "
 			+ "     AND (h2.deleted = false OR h2.deleted IS NULL)) "
-			+ " LEFT JOIN NikshayVillage nv ON nv.nikshayVillageID = hh.villageId AND nv.deleted = false "
+			+ " LEFT JOIN NikshayVillage nv ON nv.nikshayVillageID = COALESCE(hh.villageId, a.currVillageId) AND nv.deleted = false "
 			+ " LEFT JOIN NikshayFacility nf ON nf.nikshayFacilityID = nv.nikshayFacilityID AND nf.deleted = false "
 			+ " LEFT JOIN NikshayTU nt ON nt.nikshayTUID = nf.nikshayTUID AND nt.deleted = false "
 			+ " LEFT JOIN NikshayDistrict nd ON nd.nikshayDistrictID = nt.nikshayDistrictID AND nd.deleted = false "
@@ -104,7 +104,7 @@ public interface DiagnosticOrderRepo extends CrudRepository<DiagnosticOrder, Lon
 	// Completed chest X-ray orders, joined the same way as findMtbResults. An invalid X-ray
 	// ("AI Invalid Result") is CLOSED by FLW-API, never COMPLETED, so it's excluded here.
 	@Query(" SELECT new com.iemr.admin.data.nikshayupload.XrayResultDTO(o.beneficiaryId, rm.benRegId, d.nikshayId, "
-			+ " hh.villageId, nv.villageName, nv.villageName, a.currStateId, ns.nikshayCode, "
+			+ " COALESCE(hh.villageId, a.currVillageId), nv.villageName, nv.villageName, a.currStateId, ns.nikshayCode, "
 			+ " nf.facilityName, nf.nikshayCode, o.visitCode, o.vanID, o.externalOrderId, r.resultSummary, "
 			+ " r.tbPresence, o.createdDate, r.createdDate) "
 			+ " FROM DiagnosticOrder o "
@@ -121,7 +121,7 @@ public interface DiagnosticOrderRepo extends CrudRepository<DiagnosticOrder, Lon
 			+ "   SELECT MAX(h2.id) FROM NikshayHousehold h2 "
 			+ "   WHERE h2.houseoldId = mem.houseoldId "
 			+ "     AND (h2.deleted = false OR h2.deleted IS NULL)) "
-			+ " LEFT JOIN NikshayVillage nv ON nv.nikshayVillageID = hh.villageId AND nv.deleted = false "
+			+ " LEFT JOIN NikshayVillage nv ON nv.nikshayVillageID = COALESCE(hh.villageId, a.currVillageId) AND nv.deleted = false "
 			+ " LEFT JOIN NikshayFacility nf ON nf.nikshayFacilityID = nv.nikshayFacilityID AND nf.deleted = false "
 			+ " LEFT JOIN NikshayTU nt ON nt.nikshayTUID = nf.nikshayTUID AND nt.deleted = false "
 			+ " LEFT JOIN NikshayDistrict nd ON nd.nikshayDistrictID = nt.nikshayDistrictID AND nd.deleted = false "
@@ -137,6 +137,6 @@ public interface DiagnosticOrderRepo extends CrudRepository<DiagnosticOrder, Lon
 			+ " o.externalOrderId, o.reasonToClose) "
 			+ " FROM DiagnosticOrder o "
 			+ " WHERE o.deleted = false AND o.beneficiaryId IN :beneficiaryIds "
-			+ " AND o.orderType IN ('XRAY_CHEST', 'MTB', 'MDR_RIF') ")
+			+ " AND o.orderType IN ('XRAY_CHEST', 'MTB', 'MTB_PLUS', 'MDR_RIF') ")
 	List<NikshayOrderRow> findOrders(@Param("beneficiaryIds") List<Long> beneficiaryIds);
 }

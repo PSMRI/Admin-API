@@ -45,6 +45,11 @@ public class NikshayEnrollPayloadBuilder {
 
 	private static final DateTimeFormatter DD_MM_YYYY = DateTimeFormatter.ofPattern("dd-MM-yyyy");
 
+	// TB-positive index patient, and a household contact sent as TPT.
+	public static final String STAGE_PRESUMPTIVE_OPEN = "PRESUMPTIVE_OPEN";
+	// A person who is not TB-positive. Not opened as a presumptive case.
+	public static final String STAGE_NOT_PRESUMPTIVE = "NOT_PRESUMPTIVE";
+
 	// BRD section 12: Active (Active Case Finding), to confirm with the programme
 	@Value("${nikshay.enroll.type-of-case-finding:Active (Active Case Finding)}")
 	private String typeOfCaseFinding;
@@ -55,7 +60,8 @@ public class NikshayEnrollPayloadBuilder {
 			boolean isPossibleDuplicate, String sourcePatientId) {
 		ObjectNode payload = objectMapper.createObjectNode();
 		payload.put("TypeOfPatient", "IndiaTbPublic");
-		payload.put("Stage", "PRESUMPTIVE_OPEN");
+		String stage = beneficiary.getEnrolStage();
+		payload.put("Stage", stage == null || stage.isBlank() ? STAGE_PRESUMPTIVE_OPEN : stage);
 		payload.put("RegistrationDate", LocalDate.now().format(DD_MM_YYYY));
 		payload.put("SelectedHierarchyId", beneficiary.getSelectedHierarchyId());
 		payload.put("FirstName", beneficiary.getFirstName().trim());

@@ -1,10 +1,9 @@
 package com.iemr.admin.data.nikshay;
 
 /**
- * Name of a TBMJA camp device, stored as a string in
- * m_nikshay_device_configuration.device_name. It decides which activities the
- * device's PHI login is used for: NAAT for ID generation, NAAT results,
- * contacts and transfer out; XRAY for X-ray results.
+ * Name of a camp device, stored as a string in
+ * m_nikshay_device_configuration.device_name. Enrolment, chest X-ray, sputum,
+ * contacts and transfer out all use the village's NAAT login.
  */
 public enum NikshayDeviceName {
 	NAAT, XRAY;

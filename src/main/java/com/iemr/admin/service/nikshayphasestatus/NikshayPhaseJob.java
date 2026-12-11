@@ -21,6 +21,9 @@
 */
 package com.iemr.admin.service.nikshayphasestatus;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,7 +37,8 @@ import com.iemr.admin.service.nikshayjoblog.NikshayTriggerType;
 /**
  * The one automatic Ni-kshay job (BRD FR-19, section 11.2). NikshayJobSchedulingConfig
  * fires it with the cron in nikshay.job.cron (one cron for every phase), and
- * POST /nikshay/phase/job/run runs it by hand. Only one whole run goes at a time. Each run
+ * POST /nikshay/phase/job/run starts it by hand and returns once the run is accepted.
+ * Only one whole run goes at a time. Each run
  * goes through the phases in order. A phase that is already running (a manual push) is
  * skipped until the next run; a phase that fails does not stop the others. One JOB summary
  * row is written to nikshay_worker_job_history_log, with the picked, succeeded, failed, not
@@ -65,6 +69,13 @@ public class NikshayPhaseJob {
 	// True while a whole job run (cron or POST /nikshay/phase/job/run) is going
 	private boolean jobRunning;
 
+	// Manual triggers return before the phases finish, so the work runs here.
+	private final ExecutorService jobRunner = Executors.newSingleThreadExecutor(runnable -> {
+		Thread thread = new Thread(runnable, "nikshay-job-manual");
+		thread.setDaemon(true);
+		return thread;
+	});
+
 	/** The cron's entry point. A cron that fires while a whole run is still going is skipped. */
 	public void runAutomaticPhases() {
 		try {
@@ -75,22 +86,54 @@ public class NikshayPhaseJob {
 	}
 
 	/**
-	 * Runs every phase in PHASE_ORDER and returns the JOB summary row. Throws
-	 * IllegalStateException when a whole run is already going.
+	 * Accepts a manual run and returns. The phases continue on a background thread.
+	 * Throws IllegalStateException when a whole run is already going.
+	 */
+	public void trigger(NikshayJobRunContext context) {
+		claimRun();
+		try {
+			jobRunner.execute(() -> finishRun(context));
+		} catch (RuntimeException e) {
+			releaseRun();
+			throw e;
+		}
+	}
+
+	/**
+	 * Runs every phase in PHASE_ORDER and returns the JOB summary row. Used by the cron.
+	 * Throws IllegalStateException when a whole run is already going.
 	 */
 	public NikshayJobHistoryLog runAllPhases(NikshayJobRunContext context) {
+		claimRun();
+		try {
+			return runPhases(context);
+		} finally {
+			releaseRun();
+		}
+	}
+
+	private void claimRun() {
 		synchronized (this) {
 			if (jobRunning) {
 				throw new IllegalStateException("The Ni-kshay job is already running");
 			}
 			jobRunning = true;
 		}
+	}
+
+	private void releaseRun() {
+		synchronized (this) {
+			jobRunning = false;
+		}
+	}
+
+	private void finishRun(NikshayJobRunContext context) {
 		try {
-			return runPhases(context);
+			runPhases(context);
+		} catch (Exception e) {
+			logger.error("Ni-kshay job {} could not finish", context.getJobRunId(), e);
 		} finally {
-			synchronized (this) {
-				jobRunning = false;
-			}
+			releaseRun();
 		}
 	}
 

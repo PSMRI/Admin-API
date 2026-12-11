@@ -38,9 +38,6 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import com.iemr.admin.service.nikshayjoblog.NikshayFailureReason;
 
 /**
@@ -48,7 +45,6 @@ import com.iemr.admin.service.nikshayjoblog.NikshayFailureReason;
  * uses https://www.nikshay.in. Blank or "uat" uses https://beta.nikshay.in.
  */
 public class NikshayDirectLogin {
-	private static final Logger logger = LoggerFactory.getLogger(NikshayDirectLogin.class);
 
 	private static final String USER_AGENT = NikshayAuthClient.USER_AGENT;
 	private static final Target UAT = new Target(
@@ -169,7 +165,6 @@ public class NikshayDirectLogin {
 		if (header.isEmpty()) {
 			throw unavailable("Ni-kshay login returned no session");
 		}
-		logger.info("Ni-kshay direct login opened {} for {}", target.portalOrigin, username);
 		return new LoggedIn(target.portalOrigin, header);
 	}
 
