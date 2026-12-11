@@ -491,15 +491,12 @@ public class NikshayUploadService {
 	}
 
 	/**
-	 * Null when the result's village ID is a Ni-kshay village ID, i.e. the village name
-	 * saved at registration matches m_nikshay_village's name for that ID; otherwise the
-	 * reason it isn't. Stop TB registrations before the 2026-07-28 fix saved AMRIT village
-	 * IDs, whose numbers can belong to a different Ni-kshay village; using them would pick
-	 * the wrong device and send the result under the wrong village.
+	 * Null when the result's household village ID is a Ni-kshay village ID. NAAT and X-ray
+	 * both use i_householddetails.villageid, the same village enrolment uses.
 	 */
 	private String villageProblem(NikshayTestResult result) {
 		if (result.getVillageId() == null) {
-			return "The beneficiary has no current village";
+			return "The beneficiary has no household village";
 		}
 		if (result.getNikshayVillageName() == null) {
 			return "Village '" + result.getVillage() + "' (" + result.getVillageId()

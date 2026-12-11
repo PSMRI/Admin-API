@@ -32,11 +32,10 @@ public class NaatResultDTO implements NikshayTestResult {
 	private Long beneficiaryId;
 	private Long benRegId;
 	private String nikshayId;
-	// Beneficiary's current village (i_beneficiaryaddress.CurrVillageId / CurrVillage)
+	// Household village (i_householddetails.villageid), the same id enrolment uses
 	private Integer villageId;
 	private String village;
-	// Name of the same ID in m_nikshay_village. Differs from village when the ID was saved
-	// as an AMRIT village ID (registrations before the Stop TB fix of 2026-07-28).
+	// Name of that id in m_nikshay_village
 	private String nikshayVillageName;
 	// Beneficiary's current state as saved in AMRIT (i_beneficiaryaddress.CurrStateId)
 	private Integer stateId;
