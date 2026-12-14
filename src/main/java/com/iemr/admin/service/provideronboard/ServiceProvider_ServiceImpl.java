@@ -51,6 +51,10 @@ import java.util.LinkedHashMap;
 import com.iemr.admin.data.employeemaster.M_User1;
 import com.iemr.admin.repo.employeemaster.EmployeeMasterRepoo;
 import com.iemr.admin.to.blocking.LocationDetailTO;
+import com.iemr.admin.repo.indent.IndentLookupDao;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ServiceProvider_ServiceImpl implements ServiceProvider_Service {
@@ -377,11 +381,87 @@ public class ServiceProvider_ServiceImpl implements ServiceProvider_Service {
 
 	}
 
+	@PersistenceContext
+	private EntityManager em;
+
+	@Autowired
+	private IndentLookupDao indentLookupDao;
+
+	@Transactional
 	public ArrayList<M_UserservicerolemappingForRole> AddUserRole(List<M_UserservicerolemappingForRole> resList) {
 		
 		
 		ArrayList<M_UserservicerolemappingForRole> data= (ArrayList<M_UserservicerolemappingForRole>) m_UserservicerolemappingForRoleRepo.saveAll(resList);
+		clearAdminStore(data);
 		return data;
+	}
+
+	/**
+	 * An admin's store comes from the mapped location (block / district / state store), so a
+	 * Provider Admin row (role 11) keeps no FacilityID: a store written there by hand pinned the
+	 * admin to a store of another location and hid the transfers sent to the real one.
+	 */
+	private void clearAdminStore(List<M_UserservicerolemappingForRole> rows) {
+		List<Integer> ids = new ArrayList<>();
+		for (M_UserservicerolemappingForRole r : rows) {
+			if (r != null && r.getuSRMappingID() != null) {
+				ids.add(r.getuSRMappingID());
+			}
+		}
+		if (!ids.isEmpty()) {
+			em.createNativeQuery("UPDATE m_userservicerolemapping SET FacilityID = NULL "
+					+ "WHERE USRMappingID IN (:ids) AND RoleID = 11 AND FacilityID IS NOT NULL")
+					.setParameter("ids", ids).executeUpdate();
+		}
+	}
+
+	/** Read-only store of each listed admin mapping (storeID / storeName). */
+	@SuppressWarnings("unchecked")
+	private void setStoreDetails(List<V_Showprovideradmin> data) {
+		Set<Integer> ids = new HashSet<>();
+		Set<Integer> users = new HashSet<>();
+		for (V_Showprovideradmin row : data) {
+			if (row.getuSRMappingID() != null) {
+				ids.add(row.getuSRMappingID());
+				if (row.getUserID() != null) {
+					users.add(row.getUserID());
+				}
+			}
+		}
+		if (ids.isEmpty()) {
+			return;
+		}
+		Map<Integer, Integer> storeOf = new HashMap<>();
+		// a store set on the mapping itself (older rows) is what the system uses
+		for (Object[] r : (List<Object[]>) em.createNativeQuery("SELECT USRMappingID, FacilityID FROM "
+				+ "m_userservicerolemapping WHERE USRMappingID IN (:ids) AND FacilityID IS NOT NULL")
+				.setParameter("ids", ids).getResultList()) {
+			storeOf.put(((Number) r[0]).intValue(), ((Number) r[1]).intValue());
+		}
+		// otherwise the store of the mapped location, first one in the order the indent / stock APIs use
+		for (Integer userId : users) {
+			for (Object[] r : indentLookupDao.findAdminStoreMappings(userId)) {
+				Integer usr = IndentLookupDao.toInt(r[0]);
+				if (ids.contains(usr)) {
+					storeOf.putIfAbsent(usr, IndentLookupDao.toInt(r[1]));
+				}
+			}
+		}
+		if (storeOf.isEmpty()) {
+			return;
+		}
+		Map<Integer, String> names = new HashMap<>();
+		for (Object[] r : (List<Object[]>) em.createNativeQuery("SELECT FacilityID, FacilityName FROM m_facility "
+				+ "WHERE FacilityID IN (:f)").setParameter("f", new HashSet<>(storeOf.values())).getResultList()) {
+			names.put(((Number) r[0]).intValue(), (String) r[1]);
+		}
+		for (V_Showprovideradmin row : data) {
+			Integer store = storeOf.get(row.getuSRMappingID());
+			if (store != null) {
+				row.setStoreID(store);
+				row.setStoreName(names.get(store));
+			}
+		}
 	}
 
 	public M_UserservicerolemappingForRole getPADataForEdit(Integer uSRMappingID) {
@@ -389,10 +469,12 @@ public class ServiceProvider_ServiceImpl implements ServiceProvider_Service {
 		return getData;
 	}
 
+	@Transactional
 	public M_UserservicerolemappingForRole insertEditedData(M_UserservicerolemappingForRole getdataforedit) {
 	
 		
 		M_UserservicerolemappingForRole data=m_UserservicerolemappingForRoleRepo.save(getdataforedit);
+		clearAdminStore(java.util.List.of(data));
 		return data;
 	}
 
@@ -403,6 +485,11 @@ public class ServiceProvider_ServiceImpl implements ServiceProvider_Service {
 		} catch (Exception e) {
 			// list must still load even if location enrichment fails
 			logger.error("Error while setting district/block for provider admin mapping: " + e.getMessage(), e);
+		}
+		try {
+			setStoreDetails(data);
+		} catch (Exception e) {
+			logger.error("Error while setting the store of provider admin mappings: " + e.getMessage(), e);
 		}
 		return data;
 	}
