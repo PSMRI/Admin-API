@@ -26,6 +26,7 @@ import java.util.List;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.iemr.admin.data.items.CodeChecker;
 import com.iemr.admin.data.items.ItemMaster;
@@ -37,6 +38,9 @@ import com.iemr.admin.repository.item.ItemFormRepo;
 import com.iemr.admin.repository.item.ItemRepo;
 import com.iemr.admin.repository.item.RouteRepo;
 import com.iemr.admin.repository.itemfacilitymapping.M_itemfacilitymappingRepo;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 
 @Service
 public class ItemServiceImpl implements ItemService {
@@ -55,6 +59,97 @@ public class ItemServiceImpl implements ItemService {
 
 	@Autowired
 	M_itemfacilitymappingRepo itemfacilitymappingRepo;
+
+	@PersistenceContext
+	private EntityManager em;
+
+	private Boolean allStatesColumn;
+
+	/** True once m_item.IsAllStates exists (db/item_all_states.sql); only a positive answer is cached. */
+	boolean hasAllStatesColumn() {
+		if (!Boolean.TRUE.equals(allStatesColumn)) {
+			Number n = (Number) em.createNativeQuery("SELECT COUNT(*) FROM information_schema.COLUMNS "
+					+ "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'm_item' AND COLUMN_NAME = 'IsAllStates'")
+					.getSingleResult();
+			allStatesColumn = n != null && n.intValue() > 0;
+		}
+		return allStatesColumn;
+	}
+
+	/** STOP-669: store the "All States" choice of the items that sent it. */
+	@Override
+	@Transactional
+	public void saveAllStates(List<ItemMaster> items) {
+		if (items == null || items.isEmpty()) {
+			return;
+		}
+		List<Integer> on = new ArrayList<>();
+		List<Integer> off = new ArrayList<>();
+		for (ItemMaster i : items) {
+			if (i == null || i.getItemID() == null || i.getAllStates() == null) {
+				continue;
+			}
+			(i.getAllStates() ? on : off).add(i.getItemID());
+		}
+		if (on.isEmpty() && off.isEmpty()) {
+			return;
+		}
+		if (!hasAllStatesColumn()) {
+			if (!on.isEmpty()) {
+				throw new IllegalStateException("\"All States\" needs the m_item.IsAllStates column: run "
+						+ "db/item_all_states.sql (AMRIT-DB migration) first");
+			}
+			return;
+		}
+		if (!on.isEmpty()) {
+			em.createNativeQuery("UPDATE m_item SET IsAllStates = 1 WHERE ItemID IN (:ids)").setParameter("ids", on)
+					.executeUpdate();
+		}
+		if (!off.isEmpty()) {
+			em.createNativeQuery("UPDATE m_item SET IsAllStates = 0 WHERE ItemID IN (:ids)").setParameter("ids", off)
+					.executeUpdate();
+		}
+	}
+
+	/**
+	 * STOP-669: items of this service line (PSM) plus the "All States" items saved under another
+	 * state of the same provider and service, each marked with allStates.
+	 */
+	@SuppressWarnings("unchecked")
+	private List<ItemMaster> withAllStates(Integer providerServiceMapID, List<ItemMaster> own) {
+		if (providerServiceMapID == null || !hasAllStatesColumn()) {
+			return own;
+		}
+		List<Object> flagged = em.createNativeQuery("SELECT i.ItemID FROM m_item i "
+				+ "JOIN m_providerservicemapping p ON p.ProviderServiceMapID = i.ProviderServiceMapID "
+				+ "JOIN m_providerservicemapping me ON me.ProviderServiceMapID = :psm "
+				+ "WHERE i.IsAllStates = 1 AND p.ServiceID = me.ServiceID AND p.ServiceProviderID = me.ServiceProviderID")
+				.setParameter("psm", providerServiceMapID).getResultList();
+		java.util.Set<Integer> ids = new java.util.LinkedHashSet<>();
+		for (Object o : flagged) {
+			ids.add(((Number) o).intValue());
+		}
+		List<ItemMaster> out = new ArrayList<>(own);
+		java.util.Set<Integer> have = new java.util.HashSet<>();
+		for (ItemMaster i : own) {
+			have.add(i.getItemID());
+			i.setAllStates(ids.contains(i.getItemID()));
+		}
+		List<Integer> missing = new ArrayList<>();
+		for (Integer id : ids) {
+			if (!have.contains(id)) {
+				missing.add(id);
+			}
+		}
+		if (!missing.isEmpty()) {
+			for (ItemMaster i : itemRepo.findAllById(missing)) {
+				i.setAllStates(true);
+				out.add(i);
+			}
+			out.sort(java.util.Comparator.comparing(i -> i.getItemName() == null ? "" : i.getItemName().toLowerCase()));
+		}
+		return out;
+	}
 
 	@Override
 	public ItemMaster createItemMaster(ItemMaster itemMaster) {
@@ -105,7 +200,7 @@ public class ItemServiceImpl implements ItemService {
 
 	public List<ItemMaster> getItemMaster(Integer providerServiceMapID) {
 
-		return itemRepo.findByProviderServiceMapIDOrderByItemName(providerServiceMapID);
+		return withAllStates(providerServiceMapID, itemRepo.findByProviderServiceMapIDOrderByItemName(providerServiceMapID));
 
 	}
 
@@ -120,9 +215,13 @@ public class ItemServiceImpl implements ItemService {
 	}
 
 	@Override
+	@Transactional
 	public List<ItemMaster> addAllItemMaster(List<ItemMaster> itemMaster) {
 		// TODO Auto-generated method stub
-		return (List<ItemMaster>) itemRepo.saveAll(itemMaster);
+		List<ItemMaster> saved = (List<ItemMaster>) itemRepo.saveAll(itemMaster);
+		// saveAll keeps the request objects, so allStates is still on them
+		saveAllStates(saved);
+		return saved;
 	}
 
 	

@@ -241,6 +241,11 @@ public class ItemController {
 				saveData.setMaxStock(item.getMaxStock());
 			saveData.setModifiedBy(item.getModifiedBy());
 			saveData = itemService.createItemMaster(saveData);
+			// STOP-669: "All States" changes only when the request sends it
+			if (item.getAllStates() != null) {
+				saveData.setAllStates(item.getAllStates());
+				itemService.saveAllStates(java.util.List.of(saveData));
+			}
 			response.setResponse(saveData.toString());
 
 		} catch (Exception e) {
