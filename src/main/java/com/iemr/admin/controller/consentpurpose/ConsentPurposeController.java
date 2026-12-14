@@ -111,7 +111,7 @@ public class ConsentPurposeController {
 		return response.toString();
 	}
 
-	@Operation(summary = "Activate or deactivate a consent purpose (refused while a published notice lists it)")
+	@Operation(summary = "Activate or deactivate a consent purpose (inactive: shown on no consent screen)")
 	@RequestMapping(value = "/activatePurpose", headers = "Authorization", method = RequestMethod.POST,
 			produces = MediaType.APPLICATION_JSON)
 	public String activatePurpose(@RequestBody String request) {

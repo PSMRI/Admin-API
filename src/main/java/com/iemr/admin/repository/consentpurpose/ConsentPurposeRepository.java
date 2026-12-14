@@ -59,11 +59,4 @@ public interface ConsentPurposeRepository extends JpaRepository<ConsentPurpose, 
 			+ "where p.purposeCode = :code and p.version <> :keepVersion and p.active = true")
 	int deactivateOtherVersions(@Param("code") String purposeCode, @Param("keepVersion") Integer keepVersion,
 			@Param("modifiedBy") String modifiedBy);
-
-	/** Codes of the PUBLISHED notices that list the purpose. */
-	@Query(value = "SELECT DISTINCT n.NoticeCode FROM db_identity.cm_notice_purpose np "
-			+ "JOIN db_identity.cm_notice n ON n.NoticeVersionID = np.NoticeVersionID "
-			+ "WHERE np.PurposeCode = :code AND np.Deleted = 0 AND n.Deleted = 0 AND n.Status = 'PUBLISHED' "
-			+ "ORDER BY n.NoticeCode", nativeQuery = true)
-	List<String> findPublishedNoticeCodes(@Param("code") String purposeCode);
 }

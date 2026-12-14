@@ -22,8 +22,8 @@
 package com.iemr.admin.service.consentpurpose;
 
 /**
- * A consent purpose request that cannot be applied (invalid field, duplicate or unknown code, stale version, purpose
- * on a published notice). The message is shown to the admin; nothing was saved.
+ * A consent purpose request that cannot be applied (invalid field, duplicate or unknown code or service line, stale
+ * version). The message is shown to the admin; nothing was saved.
  */
 public class ConsentPurposeException extends RuntimeException {
 

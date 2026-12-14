@@ -44,6 +44,6 @@ public interface ConsentPurposeService {
 	/** The latest version of every purpose, optionally only those mapped to {@code serviceId}. */
 	List<ConsentPurposeView> getPurposes(Integer serviceId);
 
-	/** Activates or deactivates a purpose; deactivation is refused while a published notice lists it. */
+	/** Activates or deactivates a purpose; an inactive purpose is no longer shown on any consent screen. */
 	ConsentPurposeView setActive(String purposeCode, Boolean active, String modifiedBy);
 }

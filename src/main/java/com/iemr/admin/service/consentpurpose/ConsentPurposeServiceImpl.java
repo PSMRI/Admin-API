@@ -178,13 +178,6 @@ public class ConsentPurposeServiceImpl implements ConsentPurposeService {
 		}
 		String user = requireUser(modifiedBy, "modifiedBy");
 		ConsentPurpose latest = latest(code);
-		if (!active) {
-			List<String> notices = purposeRepository.findPublishedNoticeCodes(code);
-			if (!notices.isEmpty()) {
-				throw new ConsentPurposeException("Purpose " + code + " is on the published notice(s) "
-						+ String.join(", ", notices) + "; publish a version without it before deactivating");
-			}
-		}
 		if (!active.equals(latest.getActive())) {
 			latest.setActive(active);
 			latest.setModifiedBy(user);

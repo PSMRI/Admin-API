@@ -413,25 +413,10 @@ class ConsentPurposeServiceImplTest {
 	// ---- activate / deactivate
 
 	@Test
-	void deactivationIsRefusedWhileAPublishedNoticeListsThePurpose() {
-		ConsentPurpose current = stored("P-TELE", 1, true);
-		when(purposeRepository.findFirstByPurposeCodeAndDeletedFalseOrderByVersionDesc("P-TELE"))
-				.thenReturn(Optional.of(current));
-		when(purposeRepository.findPublishedNoticeCodes("P-TELE")).thenReturn(List.of("CENTRAL", "PROJECT-7"));
-
-		String message = refusal(() -> service.setActive("P-TELE", false, "editor"));
-
-		assertTrue(message.contains("CENTRAL, PROJECT-7"));
-		assertTrue(current.getActive());
-		verify(purposeRepository, never()).save(any());
-	}
-
-	@Test
 	void deactivatesTheLatestVersionAndKeepsTheOthersOff() {
 		ConsentPurpose current = stored("P-TELE", 2, true);
 		when(purposeRepository.findFirstByPurposeCodeAndDeletedFalseOrderByVersionDesc("P-TELE"))
 				.thenReturn(Optional.of(current));
-		when(purposeRepository.findPublishedNoticeCodes("P-TELE")).thenReturn(List.of());
 		when(serviceLineRepository.findByPurposeCodeInAndDeletedFalse(List.of("P-TELE")))
 				.thenReturn(List.of(line("P-TELE", TM, "TM", false)));
 
@@ -454,7 +439,6 @@ class ConsentPurposeServiceImplTest {
 
 		assertTrue(view.getIsActive());
 		verify(purposeRepository, never()).save(any());
-		verify(purposeRepository, never()).findPublishedNoticeCodes(anyString());
 		verify(purposeRepository).deactivateOtherVersions("P-TELE", 2, "editor");
 	}
 
