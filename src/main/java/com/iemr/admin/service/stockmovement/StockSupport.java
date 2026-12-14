@@ -513,9 +513,13 @@ public class StockSupport {
 
 	private Boolean auditHasLocation;
 
-	/** True once V164 added UserID / location columns to t_inventory_audit. */
+	/**
+	 * True once the migration (AMRIT-DB V165, Admin-API db/inventory_audit_location.sql) added the
+	 * UserID / location columns to t_inventory_audit. Only a positive answer is cached, so the
+	 * columns are picked up without a restart once the migration runs.
+	 */
 	public boolean auditHasLocation() {
-		if (auditHasLocation == null) {
+		if (!Boolean.TRUE.equals(auditHasLocation)) {
 			Object n = em.createNativeQuery("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() "
 					+ "AND TABLE_NAME = 't_inventory_audit' AND COLUMN_NAME = 'FacilityID'").getSingleResult();
 			auditHasLocation = n != null && ((Number) n).intValue() > 0;

@@ -222,7 +222,8 @@ public class StockAdjustmentService {
 		Number n = (Number) em.createNativeQuery("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = "
 				+ "DATABASE() AND TABLE_NAME = 't_stock_adjustment'").getSingleResult();
 		if (n.intValue() == 0) {
-			throw StockException.invalid("Stock adjustment needs the AMRIT-DB migration V164 (t_stock_adjustment)");
+			throw StockException.invalid("Stock adjustment needs the t_stock_adjustment table: run AMRIT-DB migration "
+					+ "V165 (db/stock_adjustment.sql)");
 		}
 	}
 }

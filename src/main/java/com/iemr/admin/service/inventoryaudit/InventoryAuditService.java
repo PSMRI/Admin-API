@@ -52,8 +52,8 @@ import com.iemr.admin.service.stockmovement.StockSupport;
 
 /**
  * S9.3: audit trail. Writes who did what and when (old and new value, location) to
- * t_inventory_audit and lists it for Super Admin, Inventory Super Admin (Sub) and State Admin
- * (Sub). The table is append-only (V164 triggers refuse UPDATE and DELETE).
+ * t_inventory_audit and lists it for Super Admin, Inventory Super Admin / National Admin (all
+ * entries) and State Admin (Sub, own state). The table is append-only (V164 triggers refuse UPDATE and DELETE).
  */
 @Service
 public class InventoryAuditService {
@@ -67,7 +67,7 @@ public class InventoryAuditService {
 	private final NamedParameterJdbcTemplate jdbc;
 	private final StockSupport support;
 
-	@Value("${inventory.audit.viewer-roles:Super Admin,Inventory Super Admin,State Admin}")
+	@Value("${inventory.audit.viewer-roles:Super Admin,Inventory Super Admin,National Admin,State Admin}")
 	private String viewerRoles;
 
 	public InventoryAuditService(DataSource dataSource, StockSupport support) {
@@ -200,7 +200,7 @@ public class InventoryAuditService {
 			}
 		}
 		if (!allowed) {
-			throw StockException.forbidden("Only Super Admin, Inventory Super Admin or State Admin can view the audit log");
+			throw StockException.forbidden("Only Super Admin, Inventory Super Admin, National Admin or State Admin can view the audit log");
 		}
 		if (role.contains("super admin") && !role.contains("inventory") || ctx.isLevel(StockContext.NATIONAL)
 				|| (ctx.globalViewer && ctx.stateId == null)) {
@@ -226,7 +226,8 @@ public class InventoryAuditService {
 		MapSqlParameterSource p = new MapSqlParameterSource();
 		if (scope != null) {
 			if (!loc) {
-				throw StockException.invalid("The audit log needs the AMRIT-DB migration V164 to be limited to a location");
+				throw StockException.invalid("The audit log needs the location columns on t_inventory_audit to be "
+						+ "limited to a location: run AMRIT-DB migration V165 (db/inventory_audit_location.sql)");
 			}
 			where.append(" AND a.").append(scope[0]).append(" = :scope");
 			p.addValue("scope", scope[1]);
@@ -291,7 +292,8 @@ public class InventoryAuditService {
 	public Object[] file(StockContext ctx, Integer auditId) {
 		Object[] scope = viewerScope(ctx);
 		if (!support.auditHasLocation()) {
-			throw StockException.invalid("Audit files need the AMRIT-DB migration V164");
+			throw StockException.invalid("Audit files need the file columns on t_inventory_audit: run AMRIT-DB "
+					+ "migration V165 (db/inventory_audit_location.sql)");
 		}
 		List<Map<String, Object>> rows = jdbc.queryForList("SELECT FileName, FileContent, StateID, DistrictID, BlockID "
 				+ "FROM t_inventory_audit WHERE AuditID = :id", new MapSqlParameterSource("id", auditId));
