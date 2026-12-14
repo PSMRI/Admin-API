@@ -50,6 +50,10 @@ public class InventoryMovementController {
 	private IndentAccess indentAccess;
 	@Autowired
 	private InventoryMovementRoles movementRoles;
+	@Autowired
+	private com.iemr.admin.service.stockmovement.StockSupport stockSupport;
+	@Autowired
+	private com.iemr.admin.service.inventoryaudit.InventoryAuditService auditService;
 
 	@PostMapping(value = "/save", headers = "Authorization", produces = "application/json")
 	public String save(@RequestBody InventoryMovementRequest request, HttpServletRequest servletRequest) {
@@ -107,11 +111,20 @@ public class InventoryMovementController {
 	}
 
 	@GetMapping(value = "/getByType", headers = "Authorization", produces = "application/json")
-	public String getByType(@RequestParam String movementType) {
+	public String getByType(@RequestParam String movementType,
+			@RequestParam(required = false) Integer usrMappingId, HttpServletRequest servletRequest) {
 		OutputResponse response = new OutputResponse();
 		try {
-			List<InventoryMovement> movements = inventoryMovementService.getByType(movementType);
+			// S9.1: only movements of stores at the caller's location and below
+			com.iemr.admin.service.stockmovement.StockContext ctx = stockSupport.context(servletRequest, usrMappingId,
+					true);
+			List<InventoryMovement> movements = inventoryMovementService.getByType(movementType).stream()
+					.filter(m -> stockSupport.canSeeStore(ctx, m.getFromFacilityId())
+							|| stockSupport.canSeeStore(ctx, m.getToFacilityId()))
+					.toList();
 			response.setResponse(movements.toString());
+		} catch (com.iemr.admin.service.stockmovement.StockException e) {
+			response.setError(e.getStatusCode(), e.getMessage());
 		} catch (Exception e) {
 			logger.error("Unable to get inventory movements", e);
 			response.setError(e);
@@ -123,14 +136,14 @@ public class InventoryMovementController {
 	public String getAudit(HttpServletRequest servletRequest) {
 		OutputResponse response = new OutputResponse();
 		try {
-			Integer userId = resolveUserId(servletRequest);
-			V_Userservicerolemapping mapping = resolveInventoryMapping(userId, null);
-			if (!movementRoles.canViewAudit(mapping.getRoleID(), mapping.getRoleName())) {
-				response.setError(403, "The role is not allowed to view the inventory audit log");
-				return response.toString();
-			}
-			List<InventoryAudit> audits = inventoryAuditRepo.findAllByOrderByAuditIdDesc();
-			response.setResponse(audits.toString());
+			// S9.3: same viewers and location limit as GET /inventoryAudit/list
+			com.iemr.admin.service.stockmovement.StockContext ctx = stockSupport.context(servletRequest, null, true);
+			java.util.Map<String, String> filters = new java.util.HashMap<>();
+			filters.put("pageSize", "500");
+			response.setResponse(new com.google.gson.GsonBuilder().serializeNulls().create()
+					.toJson(auditService.list(ctx, filters).get("rows")));
+		} catch (com.iemr.admin.service.stockmovement.StockException e) {
+			response.setError(e.getStatusCode(), e.getMessage());
 		} catch (Exception e) {
 			logger.error("Unable to get inventory audit", e);
 			response.setError(e);

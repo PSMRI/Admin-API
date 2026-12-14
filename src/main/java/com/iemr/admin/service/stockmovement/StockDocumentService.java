@@ -87,7 +87,7 @@ public class StockDocumentService {
 				.setParameter("c", file.getContentType()).setParameter("s", file.getSize()).setParameter("b", bytes)
 				.setParameter("u", ctx.userName).executeUpdate();
 		Integer id = support.lastInsertId();
-		support.audit("STOCK_DOCUMENT", id, "UPLOAD", null, docType, ctx.userName);
+		support.audit(ctx, "STOCK_DOCUMENT", id, "UPLOAD", null, docType);
 		return id;
 	}
 
@@ -123,7 +123,7 @@ public class StockDocumentService {
 		if (d == null) {
 			throw StockException.invalid("Document " + documentId + " was not found");
 		}
-		if (ctx.globalViewer || (ctx.hasStore() && ctx.storeId.equals(d.facilityId))) {
+		if (ctx.globalViewer || (ctx.hasStore() && ctx.storeId.equals(d.facilityId)) || support.canSeeStore(ctx, d.facilityId)) {
 			return d;
 		}
 		if (LP_INVOICE.equals(d.docType) && d.refId != null && ctx.hasStore()) {

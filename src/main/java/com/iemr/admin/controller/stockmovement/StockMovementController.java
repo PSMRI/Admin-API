@@ -74,9 +74,12 @@ public class StockMovementController {
 	private final StockReceiptService receipts;
 	private final StockLocalService local;
 	private final StockDocumentService documents;
+	private final com.iemr.admin.service.stockmovement.StockAdjustmentService adjustments;
 
 	public StockMovementController(StockSupport support, StockLookupService lookups, StockTransferService transfers,
-			StockReceiptService receipts, StockLocalService local, StockDocumentService documents) {
+			StockReceiptService receipts, StockLocalService local, StockDocumentService documents,
+			com.iemr.admin.service.stockmovement.StockAdjustmentService adjustments) {
+		this.adjustments = adjustments;
 		this.support = support;
 		this.lookups = lookups;
 		this.transfers = transfers;
@@ -293,6 +296,26 @@ public class StockMovementController {
 	}
 
 	/* -------------------------- 3.7 Issue to Camp -------------------------- */
+
+	/* ------------------------- S9.4 adjustment / reversal ------------------------- */
+
+	@Operation(summary = "S9.4 Stock adjustment: damage / expiry / loss taken out of the store (ledger ADJUSTMENT)")
+	@PostMapping(value = "/adjustment/save", headers = "Authorization", produces = "application/json")
+	public String saveAdjustment(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, adjustments::saveAdjustment);
+	}
+
+	@Operation(summary = "S9.4 Stock adjustments of a store (own location and below)")
+	@PostMapping(value = "/adjustment/list", headers = "Authorization", produces = "application/json")
+	public String listAdjustments(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, true, adjustments::listAdjustments);
+	}
+
+	@Operation(summary = "S9.4 Reverse an adjustment ledger entry (a correction is a reversal, never an edit)")
+	@PostMapping(value = "/ledger/reverse", headers = "Authorization", produces = "application/json")
+	public String reverseLedger(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, adjustments::reverse);
+	}
 
 	@Operation(summary = "IC1 Issue to camp: OUT for issued, IN for returned")
 	@PostMapping(value = "/campIssue/save", headers = "Authorization", produces = "application/json")
