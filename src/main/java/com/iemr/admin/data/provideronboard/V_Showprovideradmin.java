@@ -57,6 +57,13 @@ public class V_Showprovideradmin {
 	@Expose
 	@Transient
 	private String blockName;
+	/** Store the admin works on (read-only): the mapping's own store, else the store of its location. */
+	@Expose
+	@Transient
+	private Integer storeID;
+	@Expose
+	@Transient
+	private String storeName;
 
 	public Integer getDistrictID() {
 		return districtID;
@@ -88,6 +95,22 @@ public class V_Showprovideradmin {
 
 	public void setBlockName(String blockName) {
 		this.blockName = blockName;
+	}
+
+	public Integer getStoreID() {
+		return storeID;
+	}
+
+	public void setStoreID(Integer storeID) {
+		this.storeID = storeID;
+	}
+
+	public String getStoreName() {
+		return storeName;
+	}
+
+	public void setStoreName(String storeName) {
+		this.storeName = storeName;
 	}
 	@Expose
 	@Column(name = "UserID")
