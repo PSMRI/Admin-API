@@ -226,7 +226,8 @@ public class InventoryAuditService {
 		MapSqlParameterSource p = new MapSqlParameterSource();
 		if (scope != null) {
 			if (!loc) {
-				throw StockException.invalid("The audit log needs the AMRIT-DB migration V164 to be limited to a location");
+				throw StockException.invalid("The audit log needs the location columns on t_inventory_audit to be "
+						+ "limited to a location: run AMRIT-DB migration V165 (db/inventory_audit_location.sql)");
 			}
 			where.append(" AND a.").append(scope[0]).append(" = :scope");
 			p.addValue("scope", scope[1]);
@@ -291,7 +292,8 @@ public class InventoryAuditService {
 	public Object[] file(StockContext ctx, Integer auditId) {
 		Object[] scope = viewerScope(ctx);
 		if (!support.auditHasLocation()) {
-			throw StockException.invalid("Audit files need the AMRIT-DB migration V164");
+			throw StockException.invalid("Audit files need the file columns on t_inventory_audit: run AMRIT-DB "
+					+ "migration V165 (db/inventory_audit_location.sql)");
 		}
 		List<Map<String, Object>> rows = jdbc.queryForList("SELECT FileName, FileContent, StateID, DistrictID, BlockID "
 				+ "FROM t_inventory_audit WHERE AuditID = :id", new MapSqlParameterSource("id", auditId));
