@@ -369,16 +369,29 @@ public class StockLookupService {
 	public List<Object[]> campRows(Integer storeId, Integer campId) {
 		List<Integer> typeIds = Arrays.stream(campFacilityTypeIds.split(",")).map(String::trim)
 				.filter(s -> !s.isEmpty()).map(Integer::valueOf).collect(Collectors.toList());
+		List<Object[]> rows = campRows(storeId, campId, typeIds, true);
+		// no camp facility type configured or found under this store: every active facility whose
+		// parent is the store (sub centres, PHCs...) is a camp of that store
+		if (rows.isEmpty() && typeIds.isEmpty() && campRows(storeId, null, typeIds, true).isEmpty()) {
+			rows = campRows(storeId, campId, typeIds, false);
+		}
+		return rows;
+	}
+
+	@SuppressWarnings("unchecked")
+	private List<Object[]> campRows(Integer storeId, Integer campId, List<Integer> typeIds, boolean byType) {
 		StringBuilder sql = new StringBuilder("SELECT f.FacilityID, f.FacilityName FROM m_facility f "
 				+ "LEFT JOIN m_facilitytype t ON t.FacilityTypeID = f.FacilityTypeID "
 				+ "WHERE f.ParentFacilityID = :store AND (f.Deleted IS NULL OR f.Deleted = 0) ");
-		sql.append(typeIds.isEmpty() ? "AND LOWER(t.FacilityTypeName) LIKE '%camp%' " : "AND f.FacilityTypeID IN (:types) ");
+		if (byType) {
+			sql.append(typeIds.isEmpty() ? "AND LOWER(t.FacilityTypeName) LIKE '%camp%' " : "AND f.FacilityTypeID IN (:types) ");
+		}
 		if (campId != null) {
 			sql.append("AND f.FacilityID = :camp ");
 		}
 		sql.append("ORDER BY f.FacilityName");
 		Query q = em.createNativeQuery(sql.toString()).setParameter("store", storeId);
-		if (!typeIds.isEmpty()) {
+		if (byType && !typeIds.isEmpty()) {
 			q.setParameter("types", typeIds);
 		}
 		if (campId != null) {
