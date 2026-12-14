@@ -181,7 +181,7 @@ public class StockLookupService {
 				.setParameter("st", ctx.stateId).setParameter("di", ctx.districtId)
 				.setParameter("psm", ctx.providerServiceMapId).setParameter("u", ctx.userName).executeUpdate();
 		Integer id = support.lastInsertId();
-		support.audit("LOCAL_SUPPLIER", id, "SAVE", null, name, ctx.userName);
+		support.audit(ctx, "LOCAL_SUPPLIER", id, "SAVE", null, name);
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("supplierID", id);
 		m.put("supplierName", name);

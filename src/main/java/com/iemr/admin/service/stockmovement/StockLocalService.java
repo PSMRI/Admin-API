@@ -200,14 +200,16 @@ public class StockLocalService {
 					.setParameter("c", lineCost).executeUpdate();
 		}
 		documents.linkToRef(documentId, id);
-		support.audit("LOCAL_PURCHASE", id, "SAVE", null, "Pending", ctx.userName);
+		support.audit(ctx, "LOCAL_PURCHASE", id, "SAVE", null, "Pending");
 
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("localPurchaseID", id);
 		m.put("localPurchaseNo", number);
 		m.put("approvalStatus", "Pending");
-		m.put("perItemCost", perItemCost.setScale(2, RoundingMode.HALF_UP));
-		if (perLine) {
+		if (ctx.canViewPrice) {
+			m.put("perItemCost", perItemCost.setScale(2, RoundingMode.HALF_UP));
+		}
+		if (perLine && ctx.canViewPrice) {
 			m.put("totalLineAmount", money(linesTotal));
 			m.put("invoiceCostMismatch", money(invoiceCost).compareTo(money(linesTotal)) != 0);
 		}
@@ -256,7 +258,7 @@ public class StockLocalService {
 		q.setParameter("off", (pageNo - 1) * pageSize).setParameter("size", pageSize);
 		List<Map<String, Object>> items = new ArrayList<>();
 		for (Object r : q.getResultList()) {
-			items.add(lpHeader((Object[]) r));
+			items.add(lpHeader((Object[]) r, ctx.canViewPrice));
 		}
 		return StockTransferService.page(items, ((Number) count.getSingleResult()).longValue());
 	}
@@ -267,7 +269,7 @@ public class StockLocalService {
 		Integer id = requireInt(body, "localPurchaseID");
 		Object[] h = lpRow(id, false);
 		requirePurchaserOrApprover(ctx, h);
-		Map<String, Object> m = lpHeader(h);
+		Map<String, Object> m = lpHeader(h, ctx.canViewPrice);
 		@SuppressWarnings("unchecked")
 		List<Object[]> lines = em.createNativeQuery("SELECT l.LocalPurchaseLineID, l.ItemID, i.ItemCode, i.ItemName, "
 				+ "l.Quantity, l.BatchNo, l.ExpiryDate, l.UnitCost FROM t_local_purchase_line l LEFT JOIN m_item i "
@@ -283,7 +285,9 @@ public class StockLocalService {
 			x.put("quantity", toIntOrZero(l[4]));
 			x.put("batchNo", l[5]);
 			x.put("expiryDate", dateStr(l[6]));
-			x.put("perItemCost", money(l[7]));
+			if (ctx.canViewPrice) {
+				x.put("perItemCost", money(l[7]));
+			}
 			out.add(x);
 		}
 		m.put("items", out);
@@ -353,8 +357,8 @@ public class StockLocalService {
 		em.createNativeQuery("UPDATE t_local_purchase SET ApprovalStatus = :s, Reason = :r, ActionBy = :u, "
 				+ "ActionDate = NOW() WHERE LocalPurchaseID = :id").setParameter("s", newStatus).setParameter("r", reason)
 				.setParameter("u", ctx.userName).setParameter("id", id).executeUpdate();
-		support.audit("LOCAL_PURCHASE", id, approve ? "APPROVE" : "REJECT", "Pending",
-				newStatus + (reason == null ? "" : " - " + reason), ctx.userName);
+		support.audit(ctx, "LOCAL_PURCHASE", id, approve ? "APPROVE" : "REJECT", "Pending",
+				newStatus + (reason == null ? "" : " - " + reason));
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("localPurchaseID", id);
 		m.put("approvalStatus", newStatus);
@@ -373,8 +377,8 @@ public class StockLocalService {
 				+ "LEFT JOIN m_facility pf ON pf.FacilityID = lp.PurchasingFacilityID";
 	}
 
-	/** Invoice cost is shown to the purchaser and the approver (BRD Q17 open). */
-	private static Map<String, Object> lpHeader(Object[] r) {
+	/** S9.2: invoice cost and per-item cost only for price roles (National). */
+	private static Map<String, Object> lpHeader(Object[] r, boolean showPrice) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("localPurchaseID", toInt(r[0]));
 		m.put("localPurchaseNo", r[1]);
@@ -390,8 +394,10 @@ public class StockLocalService {
 		m.put("invoiceDate", dateStr(r[10]));
 		m.put("invoiceDocumentID", toInt(r[11]));
 		m.put("approvalStatus", r[12]);
-		m.put("invoiceCost", money(r[13]));
-		m.put("perItemCost", money(r[14]));
+		if (showPrice) {
+			m.put("invoiceCost", money(r[13]));
+			m.put("perItemCost", money(r[14]));
+		}
 		m.put("reason", r[15]);
 		m.put("actionBy", r[16]);
 		m.put("actionDate", timestampStr(r[17]));
@@ -424,8 +430,9 @@ public class StockLocalService {
 		if (ctx.globalViewer) {
 			return;
 		}
-		if (!ctx.hasStore() || !(ctx.storeId.equals(toInt(h[2])) || ctx.storeId.equals(toInt(h[3])))) {
-			throw StockException.forbidden("This local purchase belongs to another store");
+		if (!ctx.hasStore() || !(ctx.storeId.equals(toInt(h[2])) || ctx.storeId.equals(toInt(h[3]))
+				|| support.canSeeStore(ctx, toInt(h[2])))) {
+			throw StockException.forbidden("This local purchase belongs to a store outside your location");
 		}
 	}
 
@@ -515,7 +522,7 @@ public class StockLocalService {
 			x.put("consumedQty", issued - returned);
 			out.add(x);
 		}
-		support.audit("CAMP_ISSUE", id, "SAVE", null, number, ctx.userName);
+		support.audit(ctx, "CAMP_ISSUE", id, "SAVE", null, number);
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("campIssueID", id);
 		m.put("campIssueNo", number);
@@ -580,7 +587,7 @@ public class StockLocalService {
 			x.put("consumedQty", issued - newReturned);
 			out.add(x);
 		}
-		support.audit("CAMP_ISSUE", id, "RETURN", null, number, ctx.userName);
+		support.audit(ctx, "CAMP_ISSUE", id, "RETURN", null, number);
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("campIssueID", id);
 		m.put("items", out);

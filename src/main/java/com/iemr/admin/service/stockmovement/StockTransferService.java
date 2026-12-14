@@ -176,14 +176,16 @@ public class StockTransferService {
 			support.ledger(ctx.storeId, l.getItemId(), l.getBatchNo(), l.getExpiryDate(), "STOCK_ENTRY",
 					l.getQuantity(), 0, l.getPerItemCost(), "STOCK_ENTRY", id, number, ctx.userName);
 		}
-		support.audit("STOCK_ENTRY", id, "SAVE", null, number, ctx.userName);
+		support.audit(ctx, "STOCK_ENTRY", id, "SAVE", null, number);
 
 		BigDecimal totalLine = money(total);
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("stockEntryID", id);
 		m.put("stockEntryNo", number);
-		m.put("totalLineAmount", totalLine);
-		m.put("invoiceCostMismatch", money(invoiceCost).compareTo(totalLine) != 0);
+		if (ctx.canViewPrice) {
+			m.put("totalLineAmount", totalLine);
+			m.put("invoiceCostMismatch", money(invoiceCost).compareTo(totalLine) != 0);
+		}
 		return m;
 	}
 
@@ -240,9 +242,7 @@ public class StockTransferService {
 			throw StockException.invalid("Stock entry " + id + " was not found");
 		}
 		Object[] h = rows.get(0);
-		if (ctx.hasStore() && !ctx.storeId.equals(toInt(h[13]))) {
-			throw StockException.forbidden("This stock entry belongs to another store");
-		}
+		support.requireVisible(ctx, toInt(h[13]), "This stock entry");
 		Map<String, Object> m = stockEntryHeader(ctx, h);
 		@SuppressWarnings("unchecked")
 		List<Object[]> lines = em.createNativeQuery("SELECT l.StockInvoiceLineID, l.ItemID, i.ItemCode, i.ItemName, "
@@ -430,7 +430,7 @@ public class StockTransferService {
 		if (indentId != null) {
 			indentStatus = indentService.refreshFulfilmentInTransaction(indentId, ctx.userName);
 		}
-		support.audit("INVENTORY_MOVEMENT", transferId, "SAVE", null, "In Transit", ctx.userName);
+		support.audit(ctx, "INVENTORY_MOVEMENT", transferId, "SAVE", null, "In Transit");
 
 		Object[] dest = support.facility(toStoreId);
 		Map<String, Object> m = new LinkedHashMap<>();
@@ -590,8 +590,8 @@ public class StockTransferService {
 		Object[] h = transferHeader(id);
 		Integer from = toInt(h[4]);
 		Integer to = toInt(h[5]);
-		if (!ctx.globalViewer && !(ctx.hasStore() && (ctx.storeId.equals(from) || ctx.storeId.equals(to)))) {
-			throw StockException.forbidden("This transfer belongs to other stores");
+		if (!support.canSeeStore(ctx, from) && !support.canSeeStore(ctx, to)) {
+			throw StockException.forbidden("This transfer belongs to stores outside your location");
 		}
 		List<Object[]> receipts = em.createNativeQuery("SELECT m.MovementID, m.MovementNumber, m.MovementDate, "
 				+ "m.CreatedBy, m.EntryMethod, m.DocumentID, TRIM(CONCAT(COALESCE(u.FirstName, ''), ' ', "
@@ -647,8 +647,8 @@ public class StockTransferService {
 		Object[] h = transferHeader(id);
 		Integer from = toInt(h[4]);
 		Integer to = toInt(h[5]);
-		if (!ctx.globalViewer && !(ctx.hasStore() && (ctx.storeId.equals(from) || ctx.storeId.equals(to)))) {
-			throw StockException.forbidden("This transfer belongs to other stores");
+		if (!support.canSeeStore(ctx, from) && !support.canSeeStore(ctx, to)) {
+			throw StockException.forbidden("This transfer belongs to stores outside your location");
 		}
 		Map<Integer, String[]> stores = support.storeLocations(List.of(from, to));
 		boolean showPrice = ctx.canViewPrice && ctx.isLevel(StockContext.NATIONAL);
@@ -702,11 +702,8 @@ public class StockTransferService {
 			throw new StockException(e.getStatusCode() == IndentException.FORBIDDEN ? StockException.FORBIDDEN
 					: StockException.VALIDATION, e.getMessage());
 		}
-		for (Object[] l : lines) {
-			support.ledger(ctx.storeId, toInt(l[1]), (String) l[3], StockSupport.toDate(l[4]), "TRANSFER_CANCEL",
-					toIntOrZero(l[5]), 0, l[6] == null ? null : new BigDecimal(l[6].toString()), "TRANSFER", id,
-					(String) h[1], ctx.userName);
-		}
+		// S9.4: the ledger entry TRANSFER_CANCEL is written by movementService.cancelTransfer
+		support.audit(ctx, "INVENTORY_MOVEMENT", id, "CANCEL", "In Transit", "Cancelled - " + reason);
 		m.put("transferID", id);
 		m.put("status", "Cancelled");
 		return m;

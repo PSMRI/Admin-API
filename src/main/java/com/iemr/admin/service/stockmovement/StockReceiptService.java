@@ -279,8 +279,8 @@ public class StockReceiptService {
 		String newStatus = stillPending == 0 ? "Received" : "Partially Received";
 		em.createNativeQuery("UPDATE t_inventory_movement SET Status = :s WHERE MovementID = :id")
 				.setParameter("s", newStatus).setParameter("id", transferId).executeUpdate();
-		support.audit("INVENTORY_MOVEMENT", transferId, "RECEIVED", (String) t[6], newStatus, ctx.userName);
-		support.audit("INVENTORY_MOVEMENT", receiptId, "SAVE", null, "Received", ctx.userName);
+		support.audit(ctx, "INVENTORY_MOVEMENT", transferId, "RECEIVED", (String) t[6], newStatus);
+		support.audit(ctx, "INVENTORY_MOVEMENT", receiptId, "SAVE", null, "Received");
 
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("receiptID", receiptId);

@@ -476,6 +476,70 @@ public class StockSupport {
 				.setParameter("u", user).executeUpdate();
 	}
 
+	/**
+	 * S9.1: may the caller see this store's data? Own location and below: National / global
+	 * viewers all stores, State the stores of its state, District of its district, Block / TU its
+	 * own store and the camps of its block.
+	 */
+	public boolean canSeeStore(StockContext ctx, Integer facilityId) {
+		if (ctx.globalViewer || ctx.isLevel(StockContext.NATIONAL)) {
+			return true;
+		}
+		if (facilityId == null || !ctx.hasStore()) {
+			return false;
+		}
+		if (facilityId.equals(ctx.storeId)) {
+			return true;
+		}
+		Object[] f = facility(facilityId);
+		if (f == null) {
+			return false;
+		}
+		if (ctx.isLevel(StockContext.STATE)) {
+			return ctx.stateId != null && ctx.stateId.equals(toInt(f[4]));
+		}
+		if (ctx.isLevel(StockContext.DISTRICT)) {
+			return ctx.districtId != null && ctx.districtId.equals(toInt(f[5]));
+		}
+		return ctx.blockId != null && ctx.blockId.equals(toInt(f[6])) && !facilityId.equals(ctx.parentStoreId);
+	}
+
+	/** 403 unless {@link #canSeeStore}: a user sees only their own location and below. */
+	public void requireVisible(StockContext ctx, Integer facilityId, String what) {
+		if (!canSeeStore(ctx, facilityId)) {
+			throw StockException.forbidden(what + " belongs to a store outside your location");
+		}
+	}
+
+	private Boolean auditHasLocation;
+
+	/** True once V164 added UserID / location columns to t_inventory_audit. */
+	public boolean auditHasLocation() {
+		if (auditHasLocation == null) {
+			Object n = em.createNativeQuery("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() "
+					+ "AND TABLE_NAME = 't_inventory_audit' AND COLUMN_NAME = 'FacilityID'").getSingleResult();
+			auditHasLocation = n != null && ((Number) n).intValue() > 0;
+		}
+		return auditHasLocation;
+	}
+
+	/** S9.3: audit entry with the user and the store / location it happened at. */
+	public void audit(StockContext ctx, String entityType, Integer entityId, String action, String oldValue,
+			String newValue) {
+		if (!auditHasLocation()) {
+			audit(entityType, entityId, action, oldValue, newValue, ctx.userName);
+			return;
+		}
+		em.createNativeQuery("INSERT INTO t_inventory_audit (EntityType, EntityID, Action, OldValue, NewValue, CreatedBy, "
+				+ "UserID, ProviderServiceMapID, StateID, DistrictID, BlockID, FacilityID, Source) "
+				+ "VALUES (:t, :i, :a, :o, :n, :u, :uid, :p, :s, :d, :b, :f, 'inventory')").setParameter("t", entityType)
+				.setParameter("i", entityId).setParameter("a", action).setParameter("o", oldValue)
+				.setParameter("n", newValue).setParameter("u", ctx.userName).setParameter("uid", ctx.userId)
+				.setParameter("p", ctx.providerServiceMapId).setParameter("s", ctx.stateId)
+				.setParameter("d", ctx.districtId).setParameter("b", ctx.blockId).setParameter("f", ctx.storeId)
+				.executeUpdate();
+	}
+
 	public void audit(String entityType, Integer entityId, String action, String oldValue, String newValue,
 			String user) {
 		em.createNativeQuery("INSERT INTO t_inventory_audit (EntityType, EntityID, Action, OldValue, NewValue, "

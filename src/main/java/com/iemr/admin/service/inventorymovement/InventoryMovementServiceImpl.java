@@ -33,6 +33,8 @@ public class InventoryMovementServiceImpl implements InventoryMovementService {
 	private ItemStockEntryRepo itemStockEntryRepo;
 	@Autowired
 	private IndentService indentService;
+	@Autowired
+	private com.iemr.admin.service.stockmovement.StockSupport stockSupport;
 
 	@Override
 	@Transactional
@@ -158,6 +160,12 @@ public class InventoryMovementServiceImpl implements InventoryMovementService {
 		if (stockWasDeducted) {
 			for (InventoryMovementLine line : lines) {
 				restoreBatchStock(movement.getFromFacilityId(), line);
+				if (line.getItemId() != null && qty(line.getTransferredQuantity()) > 0) {
+					stockSupport.ledger(movement.getFromFacilityId(), line.getItemId(), line.getBatchNo(),
+							line.getExpiryDate(), "TRANSFER_CANCEL", qty(line.getTransferredQuantity()), 0,
+							line.getUnitCost(), "TRANSFER", movement.getMovementId(), movement.getMovementNumber(),
+							stockSupport.userName(userId));
+				}
 			}
 		}
 		String oldStatus = movement.getStatus();
@@ -266,12 +274,34 @@ public class InventoryMovementServiceImpl implements InventoryMovementService {
 				movementType.trim().toUpperCase());
 	}
 
+	private static int qty(Integer q) {
+		return q == null ? 0 : q;
+	}
+
+	/** S9.4: every stock change of a movement is written to t_stock_ledger as well. */
+	private void postLedger(Integer facilityId, InventoryMovementLine line, String movementType, int inQty, int outQty,
+			InventoryMovement movement) {
+		if (facilityId == null || line.getItemId() == null || (inQty <= 0 && outQty <= 0)) {
+			return;
+		}
+		String user = movement.getCreatedBy();
+		try {
+			user = stockSupport.userName(Integer.valueOf(movement.getCreatedBy()));
+		} catch (RuntimeException e) {
+			// keep the stored value
+		}
+		stockSupport.ledger(facilityId, line.getItemId(), line.getBatchNo(), line.getExpiryDate(), movementType, inQty,
+				outQty, line.getUnitCost(), movement.getMovementType(), movement.getMovementId(),
+				movement.getMovementNumber(), user);
+	}
+
 	private void applyStockMovement(String type, InventoryMovement movement,
 			List<InventoryMovementLine> lines) {
 		if ("CAMP_ISSUE".equals(type) && isStatus(movement.getStatus(), "ISSUED")) {
 			for (InventoryMovementLine line : lines) {
 				reduceBatchStock(movement.getFromFacilityId(), line.getItemId(),
 						line.getBatchNo(), line.getIssuedQuantity());
+				postLedger(movement.getFromFacilityId(), line, "CAMP_ISSUE", 0, qty(line.getIssuedQuantity()), movement);
 			}
 		}
 		// status is saved as "In Transit" / "Received" (initialStatus), so compare normalised
@@ -279,6 +309,8 @@ public class InventoryMovementServiceImpl implements InventoryMovementService {
 			for (InventoryMovementLine line : lines) {
 				reduceBatchStock(movement.getFromFacilityId(), line.getItemId(),
 						line.getBatchNo(), line.getTransferredQuantity());
+				postLedger(movement.getFromFacilityId(), line, "TRANSFER_OUT", 0, qty(line.getTransferredQuantity()),
+						movement);
 			}
 		}
 		if ("RECEIPT".equals(type) && isStatus(movement.getStatus(), "RECEIVED")) {
@@ -286,6 +318,7 @@ public class InventoryMovementServiceImpl implements InventoryMovementService {
 				int actual = line.getActualQuantity() == null ? 0 : line.getActualQuantity();
 				if (actual > 0) {
 					addStock(movement.getToFacilityId(), line);
+					postLedger(movement.getToFacilityId(), line, "RECEIPT_IN", actual, 0, movement);
 				}
 			}
 		}
@@ -298,6 +331,7 @@ public class InventoryMovementServiceImpl implements InventoryMovementService {
 				}
 				line.setActualQuantity(quantity);
 				addStock(movement.getToFacilityId(), line);
+				postLedger(movement.getToFacilityId(), line, "LOCAL_PURCHASE", quantity, 0, movement);
 			}
 		}
 	}

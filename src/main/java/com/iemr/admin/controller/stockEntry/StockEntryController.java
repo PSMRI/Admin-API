@@ -65,6 +65,12 @@ public class StockEntryController {
 	StockEntryService stockEntryService;
 
 	@Autowired
+	com.iemr.admin.service.stockmovement.StockReportService stockReportService;
+
+	@Autowired
+	com.iemr.admin.service.stockmovement.StockSupport stockSupport;
+
+	@Autowired
 	AssetUserMappingRepo assetUserMappingRepo;
 
 	@Autowired
@@ -86,6 +92,9 @@ public class StockEntryController {
 			}
 			StockInvoice saved = stockEntryService.saveStockInvoice(request, context.userId,
 					context.facilityId, context.providerServiceMapId);
+			// S9.4: every stock movement is written to the stock ledger
+			stockReportService.postStockInvoice(saved.getStockInvoiceId(), context.facilityId,
+					stockSupport.userName(context.userId));
 			response.setResponse(saved.toString());
 		} catch (IllegalArgumentException e) {
 			response.setError(400, e.getMessage());
