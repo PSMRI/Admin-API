@@ -492,8 +492,25 @@ public class IndentAccess {
 		ctx.approver = approverRoles.contains(ctx.roleId, ctx.roleName);
 		ctx.canViewPrice = priceRoles.contains(ctx.roleId, ctx.roleName);
 		ctx.globalViewer = globalRoles.contains(ctx.roleId, ctx.roleName);
+		// a Provider Admin row (role 11) with a store set directly on the mapping: none of the store
+		// roles match, so the flags come from the admin level, as for the admin's location store
+		if (Integer.valueOf(PROVIDER_ADMIN_ROLE_ID).equals(ctx.roleId) && !ctx.requester && !ctx.approver
+				&& !ctx.globalViewer) {
+			String type = lookup.findAdminPermissionType(userId);
+			String level = adminLevel(type);
+			boolean national = "national".equals(level);
+			ctx.roleName = type == null || type.isBlank() ? "National Admin" : type.trim();
+			ctx.roles.add(ctx.roleName);
+			ctx.requester = !national;
+			ctx.approver = !"block".equals(level);
+			ctx.canViewPrice = ctx.canViewPrice || national;
+			ctx.globalViewer = national;
+		}
 		return ctx;
 	}
+
+	/** RoleID of Provider Admin - Provider Mapping rows. */
+	private static final int PROVIDER_ADMIN_ROLE_ID = 11;
 
 	/**
 	 * Like {@link #resolveStore} but also accepts users with a global role and no

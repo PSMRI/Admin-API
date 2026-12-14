@@ -383,6 +383,16 @@ public class IndentLookupDao {
 		return out;
 	}
 
+	/** m_user.adminPermissionType (Block / District / State / National Admin), or null. */
+	public String findAdminPermissionType(Integer userId) {
+		if (userId == null) {
+			return null;
+		}
+		List<?> rows = em.createNativeQuery("SELECT u.adminPermissionType FROM m_user u WHERE u.UserID = :id")
+				.setParameter("id", userId).getResultList();
+		return rows.isEmpty() || rows.get(0) == null ? null : rows.get(0).toString();
+	}
+
 	/** Full name of a user (First Middle Last), falling back to UserName; null if not found. */
 	@SuppressWarnings("unchecked")
 	public String findUserFullName(Integer userId) {
