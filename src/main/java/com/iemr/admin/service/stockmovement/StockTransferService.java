@@ -345,12 +345,16 @@ public class StockTransferService {
 		requireSender(ctx);
 		String referenceNo = requireStr(body, "referenceNo");
 		String itemClass = StockSupport.normalizeItemClass(requireStr(body, "itemClass"));
-		Integer toStoreId = resolveDestination(ctx, integer(body, "toStateID"), integer(body, "toDistrictID"),
-				integer(body, "toBlockID"));
+		Integer indentId = integer(body, "indentID");
+		// Against an indent the receiver is the store that raised it (BRD 3.4), whatever location is
+		// picked on screen: a raising store outside the sender's district list (e.g. a block store
+		// mapped to another district) could otherwise never be sent its approved indent.
+		Integer toStoreId = indentId != null ? indentFromStore(indentId)
+				: resolveDestination(ctx, integer(body, "toStateID"), integer(body, "toDistrictID"),
+						integer(body, "toBlockID"));
 		if (toStoreId.equals(ctx.storeId)) {
 			throw StockException.invalid("The destination cannot be your own store");
 		}
-		Integer indentId = integer(body, "indentID");
 
 		List<JsonObject> items = array(body, "items");
 		if (items.isEmpty()) {
@@ -451,6 +455,16 @@ public class StockTransferService {
 	 * The deepest location sent is the destination. National: State (+ District (+ Block)).
 	 * State: a District of its own state. District: a Block / TU of its own district.
 	 */
+	/** Store that raised the indent (t_indent_request.FromFacilityID). */
+	private Integer indentFromStore(Integer indentId) {
+		Object from = single("SELECT r.FromFacilityID FROM t_indent_request r WHERE r.IndentID = :id "
+				+ "AND (r.Deleted IS NULL OR r.Deleted = 0)", indentId);
+		if (from == null) {
+			throw StockException.invalid("Indent " + indentId + " was not found");
+		}
+		return toInt(from);
+	}
+
 	private Integer resolveDestination(StockContext ctx, Integer stateId, Integer districtId, Integer blockId) {
 		if (ctx.isLevel(StockContext.NATIONAL)) {
 			if (stateId == null) {
