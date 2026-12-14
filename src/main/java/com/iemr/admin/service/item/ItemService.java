@@ -57,6 +57,9 @@ public interface ItemService {
 
 	List<ItemMaster> addAllItemMaster(List<ItemMaster> itemMaster);
 
+	/** STOP-669: save the "All States" flag of the items that sent one. */
+	void saveAllStates(List<ItemMaster> items);
+
 	// List<M_ItemIssueConfig> addAllItemIssueConfig(List<M_ItemIssueConfig>
 	// itemMaster);
 	//
