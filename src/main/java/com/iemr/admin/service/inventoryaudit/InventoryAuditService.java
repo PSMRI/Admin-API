@@ -52,8 +52,8 @@ import com.iemr.admin.service.stockmovement.StockSupport;
 
 /**
  * S9.3: audit trail. Writes who did what and when (old and new value, location) to
- * t_inventory_audit and lists it for Super Admin, Inventory Super Admin (Sub) and State Admin
- * (Sub). The table is append-only (V164 triggers refuse UPDATE and DELETE).
+ * t_inventory_audit and lists it for Super Admin, Inventory Super Admin / National Admin (all
+ * entries) and State Admin (Sub, own state). The table is append-only (V164 triggers refuse UPDATE and DELETE).
  */
 @Service
 public class InventoryAuditService {
@@ -67,7 +67,7 @@ public class InventoryAuditService {
 	private final NamedParameterJdbcTemplate jdbc;
 	private final StockSupport support;
 
-	@Value("${inventory.audit.viewer-roles:Super Admin,Inventory Super Admin,State Admin}")
+	@Value("${inventory.audit.viewer-roles:Super Admin,Inventory Super Admin,National Admin,State Admin}")
 	private String viewerRoles;
 
 	public InventoryAuditService(DataSource dataSource, StockSupport support) {
@@ -200,7 +200,7 @@ public class InventoryAuditService {
 			}
 		}
 		if (!allowed) {
-			throw StockException.forbidden("Only Super Admin, Inventory Super Admin or State Admin can view the audit log");
+			throw StockException.forbidden("Only Super Admin, Inventory Super Admin, National Admin or State Admin can view the audit log");
 		}
 		if (role.contains("super admin") && !role.contains("inventory") || ctx.isLevel(StockContext.NATIONAL)
 				|| (ctx.globalViewer && ctx.stateId == null)) {
