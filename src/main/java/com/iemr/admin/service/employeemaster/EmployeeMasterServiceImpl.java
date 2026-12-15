@@ -119,6 +119,9 @@ import com.iemr.admin.utils.response.OutputResponse;
 @Service
 public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 
+	@Autowired
+	private InventoryMappingStoreGuard inventoryMappingStoreGuard;
+
 	private static HttpUtils httpUtils = new HttpUtils();
 
 	@Value("${common-url}")
@@ -351,6 +354,8 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 
 	@Override
 	public ArrayList<M_UserServiceRoleMapping2> mapRole(List<M_UserServiceRoleMapping2> resList1, String authToken) throws JsonMappingException, JsonProcessingException {
+		// STOP-673: Inventory mappings need an active store at their location (filled in here)
+		inventoryMappingStoreGuard.apply(resList1);
 		// Fix 4 + Fix 16 + Fix 17: validate each mapping before any save
 		for (M_UserServiceRoleMapping2 mapping : resList1) {
 			stopTBTeamService.validateTeam(mapping.getProviderServiceMapID(), mapping.getVanID());
@@ -871,6 +876,7 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 
 	@Override
 	public ArrayList<M_UserServiceRoleMapping2> mapRoleUpdation(List<M_UserServiceRoleMapping2> resList1) {
+		inventoryMappingStoreGuard.apply(resList1);
 		ArrayList<M_UserServiceRoleMapping2> data = (ArrayList<M_UserServiceRoleMapping2>) employeeMasterRepo
 				.saveAll(resList1);
 		return data;

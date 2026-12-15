@@ -202,6 +202,32 @@ public class IndentLookupDao {
 		return out;
 	}
 
+	private Boolean allStatesColumn;
+
+	/** True once m_item.IsAllStates exists (STOP-669); only a positive answer is cached. */
+	boolean hasAllStatesColumn() {
+		if (!Boolean.TRUE.equals(allStatesColumn)) {
+			Number n = (Number) em.createNativeQuery("SELECT COUNT(*) FROM information_schema.COLUMNS "
+					+ "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'm_item' AND COLUMN_NAME = 'IsAllStates'")
+					.getSingleResult();
+			allStatesColumn = n != null && n.intValue() > 0;
+		}
+		return allStatesColumn;
+	}
+
+	/**
+	 * STOP-669: " OR item a is an "All States" item of the same provider and service as one of
+	 * :psm", or "" before the column exists. a = the m_item alias.
+	 */
+	String allStatesOr(String a) {
+		if (!hasAllStatesColumn()) {
+			return "";
+		}
+		return " OR (" + a + ".IsAllStates = 1 AND EXISTS (SELECT 1 FROM m_providerservicemapping ap "
+				+ "JOIN m_providerservicemapping mp ON mp.ServiceID = ap.ServiceID AND mp.ServiceProviderID = ap.ServiceProviderID "
+				+ "WHERE ap.ProviderServiceMapID = " + a + ".ProviderServiceMapID AND mp.ProviderServiceMapID IN (:psm)))";
+	}
+
 	/**
 	 * Item categories of a service line (ProviderServiceMapID), optionally only
 	 * those having active items of a class. Rows: [ItemCategoryID,
@@ -217,7 +243,14 @@ public class IndentLookupDao {
 				+ "FROM m_itemcategory c WHERE (c.Deleted IS NULL OR c.Deleted = 0)");
 		boolean byPsm = providerServiceMapIds != null && !providerServiceMapIds.isEmpty();
 		if (byPsm) {
-			sql.append(" AND c.ProviderServiceMapID IN (:psm)");
+			String allStates = allStatesOr("ai");
+			sql.append(" AND (c.ProviderServiceMapID IN (:psm)");
+			if (!allStates.isEmpty()) {
+				// categories of "All States" items saved under another state
+				sql.append(" OR EXISTS (SELECT 1 FROM m_item ai WHERE ai.ItemCategoryID = c.ItemCategoryID "
+						+ "AND (ai.Deleted IS NULL OR ai.Deleted = 0) AND (1 = 0" + allStates + "))");
+			}
+			sql.append(")");
 		}
 		if (isMedical != null) {
 			sql.append(isMedical
@@ -257,8 +290,8 @@ public class IndentLookupDao {
 
 	/** True when any active item exists under these service lines. */
 	public boolean hasItems(Collection<Integer> providerServiceMapIds) {
-		Object n = em.createNativeQuery("SELECT COUNT(*) FROM m_item i WHERE i.ProviderServiceMapID IN (:psm) "
-				+ "AND (i.Deleted IS NULL OR i.Deleted = 0)").setParameter("psm", providerServiceMapIds)
+		Object n = em.createNativeQuery("SELECT COUNT(*) FROM m_item i WHERE (i.ProviderServiceMapID IN (:psm)"
+				+ allStatesOr("i") + ") AND (i.Deleted IS NULL OR i.Deleted = 0)").setParameter("psm", providerServiceMapIds)
 				.getSingleResult();
 		return n != null && ((Number) n).longValue() > 0;
 	}
@@ -500,7 +533,7 @@ public class IndentLookupDao {
 				+ "FROM m_item i LEFT JOIN m_itemcategory c ON c.ItemCategoryID = i.ItemCategoryID "
 				+ "WHERE (i.Deleted IS NULL OR i.Deleted = 0) AND (i.Discontinued IS NULL OR i.Discontinued = 0)");
 		if (byPsm) {
-			sql.append(" AND i.ProviderServiceMapID IN (:psm)");
+			sql.append(" AND (i.ProviderServiceMapID IN (:psm)").append(allStatesOr("i")).append(")");
 		}
 		if (isMedical != null) {
 			sql.append(" AND i.IsMedical = :med");

@@ -44,6 +44,9 @@ import com.iemr.admin.repository.vanMaster.VanMasterRepository;
 import com.iemr.admin.service.employeemaster.AshaSupervisorMappingService;
 import com.iemr.admin.utils.exception.IEMRException;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+
 @Service
 public class StoreServiceImpl implements StoreService {
 
@@ -70,6 +73,42 @@ public class StoreServiceImpl implements StoreService {
 
 	// @Autowired
 	// private SubStoreRepo subStoreRepo;
+
+	@PersistenceContext
+	private EntityManager em;
+
+	/**
+	 * BRD 2.2.G / STOP-670: a store holding stock or stock in transit cannot be inactivated.
+	 * Stock = any batch with quantity in hand; in transit = a transfer from or to the store that
+	 * is In Transit or Partially Received.
+	 */
+	void requireNoStockOrTransit(Integer facilityId) throws Exception {
+		if (facilityId == null) {
+			return;
+		}
+		Number stock = (Number) em.createNativeQuery("SELECT COALESCE(SUM(s.QuantityInHand), 0) FROM t_itemstockentry s "
+				+ "WHERE s.FacilityID = :f AND s.QuantityInHand > 0 AND (s.Deleted IS NULL OR s.Deleted = 0)")
+				.setParameter("f", facilityId).getSingleResult();
+		if (stock != null && stock.longValue() > 0) {
+			throw new Exception("This store holds stock (" + stock.longValue() + " units) and cannot be inactivated. "
+					+ "Transfer or adjust the stock first.");
+		}
+		// databases without the inventory movement table have nothing in transit
+		Number hasTable = (Number) em.createNativeQuery("SELECT COUNT(*) FROM information_schema.TABLES "
+				+ "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't_inventory_movement'").getSingleResult();
+		Number transit = 0;
+		if (hasTable != null && hasTable.intValue() > 0) {
+			transit = (Number) em.createNativeQuery("SELECT COUNT(*) FROM t_inventory_movement m "
+					+ "WHERE m.MovementType = 'TRANSFER' AND (m.Deleted IS NULL OR m.Deleted = 0) "
+					+ "AND (m.FromFacilityID = :f OR m.ToFacilityID = :f) "
+					+ "AND REPLACE(REPLACE(UPPER(m.Status), ' ', '_'), '-', '_') IN ('IN_TRANSIT', 'PARTIALLY_RECEIVED')")
+					.setParameter("f", facilityId).getSingleResult();
+		}
+		if (transit != null && transit.longValue() > 0) {
+			throw new Exception("This store has " + transit.longValue() + " transfer(s) in transit and cannot be "
+					+ "inactivated. Receive or cancel them first.");
+		}
+	}
 
 	@Override
 	public M_Facility createMainStore(M_Facility mainStoreFacility) {
@@ -149,6 +188,7 @@ public class StoreServiceImpl implements StoreService {
 		M_Facility stores = mainStoreRepo.findByFacilityID(facility.getFacilityID());
 		if (stores != null && facility.getDeleted() != null) {
 			if (facility.getDeleted()) {
+				requireNoStockOrTransit(stores.getFacilityID());
 				List<M_Facility> childStore = mainStoreRepo.findByMainFacilityIDAndDeletedOrderByFacilityName(facility.getFacilityID(),
 						false);
 				if (childStore.size() == 0) {
@@ -364,6 +404,7 @@ public class StoreServiceImpl implements StoreService {
 		if (facility == null) {
 			throw new Exception("Facility not found");
 		}
+		requireNoStockOrTransit(facilityID);
 		// Fix 19: clear parentFacilityID on children (unlink from hierarchy, don't block)
 		// Revert children to MainStore since parent is being deleted
 		ArrayList<M_Facility> children = mainStoreRepo.findByParentFacilityIDAndDeletedFalseOrderByFacilityName(facilityID);

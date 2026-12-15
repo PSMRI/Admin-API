@@ -196,6 +196,15 @@ public class ItemMaster {
 	@Expose
 	@Transient
 	private Integer quantity;
+
+	/**
+	 * STOP-669: "All States" (Serviceline = Inventory). Saved in m_item.IsAllStates by
+	 * ItemServiceImpl (native SQL, so databases without the column keep working); on read,
+	 * true for an item that covers every state of its service line.
+	 */
+	@Expose
+	@Transient
+	private Boolean allStates;
 	
 	
 	@Transient
