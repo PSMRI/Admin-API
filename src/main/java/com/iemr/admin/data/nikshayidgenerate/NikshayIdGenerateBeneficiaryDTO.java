@@ -61,7 +61,7 @@ public class NikshayIdGenerateBeneficiaryDTO {
 	// Ni-kshay hierarchy: village (residence) and its facility, TU, district and state
 	private Long residenceHierarchyId;
 	// m_nikshay_village.NikshayVillageID (AMRIT's own number, used for the device mapping);
-	// null when the household village ID is not found in m_nikshay_village
+	// null when the permanent address village ID is not found in m_nikshay_village
 	private Integer nikshayVillageId;
 	private String nikshayVillageName;
 	// The village's ID in Ni-kshay, looked up on the portal by name before enrolment

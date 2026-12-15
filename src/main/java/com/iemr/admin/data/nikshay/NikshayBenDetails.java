@@ -42,6 +42,15 @@ public class NikshayBenDetails {
 	@Column(name = "BeneficiaryDetailsId")
 	private Long beneficiaryDetailsId;
 
+	@Column(name = "VanSerialNo")
+	private Long vanSerialNo;
+
+	@Column(name = "VanID")
+	private Integer vanID;
+
+	@Column(name = "CreatedBy")
+	private String createdBy;
+
 	@Column(name = "nikshayId")
 	private String nikshayId;
 
