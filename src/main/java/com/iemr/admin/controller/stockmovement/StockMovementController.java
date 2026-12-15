@@ -75,11 +75,14 @@ public class StockMovementController {
 	private final StockLocalService local;
 	private final StockDocumentService documents;
 	private final com.iemr.admin.service.stockmovement.StockAdjustmentService adjustments;
+	private final com.iemr.admin.service.stockmovement.InventoryAlertService alerts;
 
 	public StockMovementController(StockSupport support, StockLookupService lookups, StockTransferService transfers,
 			StockReceiptService receipts, StockLocalService local, StockDocumentService documents,
-			com.iemr.admin.service.stockmovement.StockAdjustmentService adjustments) {
+			com.iemr.admin.service.stockmovement.StockAdjustmentService adjustments,
+			com.iemr.admin.service.stockmovement.InventoryAlertService alerts) {
 		this.adjustments = adjustments;
+		this.alerts = alerts;
 		this.support = support;
 		this.lookups = lookups;
 		this.transfers = transfers;
@@ -296,6 +299,26 @@ public class StockMovementController {
 	}
 
 	/* -------------------------- 3.7 Issue to Camp -------------------------- */
+
+	/* ------------------------- STOP-690 alerts ------------------------- */
+
+	@Operation(summary = "S7.5 Alerts of my store (transfer not received in 7 days, discrepancy not closed in 7 days): {unreadOnly}")
+	@PostMapping(value = "/alert/list", headers = "Authorization", produces = "application/json")
+	public String listAlerts(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, alerts::list);
+	}
+
+	@Operation(summary = "S7.5 Unread alert count of my store")
+	@PostMapping(value = "/alert/count", headers = "Authorization", produces = "application/json")
+	public String countAlerts(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, alerts::count);
+	}
+
+	@Operation(summary = "S7.5 Mark alerts read for me: {alertIDs:[..]} or {all:true}")
+	@PostMapping(value = "/alert/read", headers = "Authorization", produces = "application/json")
+	public String readAlerts(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, alerts::markRead);
+	}
 
 	/* ------------------------- S9.4 adjustment / reversal ------------------------- */
 
