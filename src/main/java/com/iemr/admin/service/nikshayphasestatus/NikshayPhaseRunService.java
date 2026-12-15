@@ -122,6 +122,17 @@ public class NikshayPhaseRunService {
 	}
 
 	/**
+	 * One pass of the job for these beneficiaries only. The waiting queries and the batch
+	 * size are not used, so a screen retry of one X-ray or sputum stays on run(...).
+	 */
+	public NikshayPhaseMetrics runInJob(NikshayPhase phase, List<Long> benRegIds, NikshayJobRunContext context) {
+		if (benRegIds == null || benRegIds.isEmpty()) {
+			return new NikshayPhaseMetrics(phase.name());
+		}
+		return count(phase, execute(phase, benRegIds, benRegIds.size(), null, context));
+	}
+
+	/**
 	 * Saves the run's JOB row in nikshay_worker_job_history_log, its counts as JSON in the
 	 * message (FAILED with reason PHASE_COULD_NOT_RUN when a pass could not run). Returns the
 	 * row, or null when it could not be saved; the run itself is not affected.

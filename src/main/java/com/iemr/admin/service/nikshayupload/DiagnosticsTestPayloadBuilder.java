@@ -69,6 +69,11 @@ public abstract class DiagnosticsTestPayloadBuilder implements NikshayTestPayloa
 	protected void addTestFields(ObjectNode payload) {
 	}
 
+	/** TrueNat sends a sputum sample. Chest X-ray has no sample on the form. */
+	protected boolean sendsSample() {
+		return true;
+	}
+
 	@Override
 	public final ObjectNode build(NikshayTestResult result, NikshayDeviceCredentialDTO device) throws NikshayApiException {
 		if (result.getNikshayId() == null || result.getNikshayId().isBlank()) {
@@ -104,19 +109,21 @@ public abstract class DiagnosticsTestPayloadBuilder implements NikshayTestPayloa
 		ObjectNode facility = payload.putObject("TestingFacility");
 		facility.put("Key", facilityKey);
 		facility.put("Value", device.getFacilityName());
-		payload.put("SampleAvailability", "Absent");
 		payload.put("ResultAvailability", "Present");
-		ObjectNode sample = payload.putArray("TestSampleDetails").addObject();
-		sample.put("SampleMappingOption", "Add New Sample");
-		sample.put("SampleSpecimenType", "Sputum");
-		sample.set("SampleCollectionSiteState", keyValue(stateKey, device.getStateName()));
-		sample.set("SampleCollectionSiteDistrict", keyValue(districtKey, device.getDistrictName()));
+		if (sendsSample()) {
+			payload.put("SampleAvailability", "Absent");
+			ObjectNode sample = payload.putArray("TestSampleDetails").addObject();
+			sample.put("SampleMappingOption", "Add New Sample");
+			sample.put("SampleSpecimenType", "Sputum");
+			sample.set("SampleCollectionSiteState", keyValue(stateKey, device.getStateName()));
+			sample.set("SampleCollectionSiteDistrict", keyValue(districtKey, device.getDistrictName()));
+			payload.put("FLLPA_AddMutationDetails", "Skip");
+			payload.put("SLLPA_AddMutationDetails", "Skip");
+		}
 		payload.put("LabSerialNumber", result.getExternalOrderId().trim());
 		payload.put("ResultDateTested", testDate);
 		payload.put("ResultDateReported", testDate);
 		payload.put("ResultReportedBy", reportedBy);
-		payload.put("FLLPA_AddMutationDetails", "Skip");
-		payload.put("SLLPA_AddMutationDetails", "Skip");
 		payload.put("FinalInterpretation", interpretation);
 		payload.putNull("ChestXRayResult");
 		addTestFields(payload);

@@ -46,6 +46,7 @@ import com.iemr.admin.service.nikshayphasestatus.NikshayPhaseJob;
 import com.iemr.admin.service.nikshayphasestatus.NikshayPhaseRunService;
 import com.iemr.admin.service.nikshayphasestatus.NikshayPhaseRunSettingService;
 import com.iemr.admin.utils.JwtUtil;
+import com.iemr.admin.utils.response.OutputResponse;
 
 import io.swagger.v3.oas.annotations.Operation;
 import jakarta.servlet.http.HttpServletRequest;
@@ -89,18 +90,20 @@ public class NikshayPhaseController {
 	}
 
 	@Operation(summary = "Start the whole Ni-kshay job now and return once it is accepted. The phases keep running "
-			+ "after this response. A job that is already running answers 409.")
-	@PostMapping(value = "/job/run")
-	public ResponseEntity<?> runJob(HttpServletRequest request) {
+			+ "after this response. The screen reads statusCode 200 as success.")
+	@PostMapping(value = "/job/run", produces = "application/json")
+	public String runJob(HttpServletRequest request) {
+		OutputResponse response = new OutputResponse();
 		try {
 			phaseJob.trigger(context(request));
-			return ResponseEntity.ok("Ni-kshay job triggered");
+			response.setResponse("Ni-kshay job triggered");
 		} catch (IllegalStateException e) {
-			return ResponseEntity.status(409).body(e.getMessage());
+			response.setError(OutputResponse.GENERIC_FAILURE, e.getMessage());
 		} catch (Exception e) {
 			logger.error("Error triggering the Ni-kshay job", e);
-			return ResponseEntity.status(500).body("Could not trigger the Ni-kshay job");
+			response.setError(e);
 		}
+		return response.toString();
 	}
 
 	@Operation(summary = "Set the given BenRegIds back to PENDING in a Ni-kshay phase (reprocess); with runNow=true, "

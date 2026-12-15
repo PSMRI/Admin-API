@@ -273,6 +273,22 @@ public class NikshayPhaseStatusService {
 		}
 	}
 
+	/** One page of enrolled people who are not transferred out yet, highest BenRegId first. */
+	public List<NikshayPhaseCandidate> findEnrolledNotTransferred(long benRegIdBefore, int limit) {
+		if (limit <= 0) {
+			return new ArrayList<>();
+		}
+		return phaseStatusRepository.findEnrolledNotTransferred(benRegIdBefore, limit);
+	}
+
+	/** BenRegIds enrolled as contacts of this index patient. */
+	public List<Long> findContactBenRegIds(Long indexBenRegId) {
+		if (indexBenRegId == null) {
+			return new ArrayList<>();
+		}
+		return phaseStatusRepository.findContactBenRegIds(indexBenRegId);
+	}
+
 	/** The given beneficiaries whose chest X-ray is still to come or failed, so their NAAT waits. */
 	public Set<Long> findWaitingForXray(List<Long> benRegIds) {
 		if (benRegIds.isEmpty()) {

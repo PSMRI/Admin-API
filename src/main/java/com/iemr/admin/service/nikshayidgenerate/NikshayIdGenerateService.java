@@ -102,17 +102,18 @@ public class NikshayIdGenerateService {
 	private NikshayJobHistoryLogService logService;
 
 	/**
-	 * ENROLMENT phase. One pass over every NAAT-mapped village: each alive person with no
-	 * Ni-kshay id, or whose enrolment failed, is classified and enrolled. A TB-positive person
-	 * is the index (presumptive). The other people in that household are left for the CONTACTS
-	 * phase as TPT. Everyone else is enrolled as non-presumptive. With benRegIds, only those
-	 * people are tried, up to limit. A person is tried once in the walk, so a failure cannot
-	 * spin inside this run. The next run picks people who still have no id and FAILED rows.
+	 * ENROLMENT phase. One pass over NAAT-mapped villages: each alive person with no
+	 * Ni-kshay id, or whose enrolment failed, is classified and enrolled, up to limit new
+	 * people. The rest stay for the next run. A TB-positive person is the index (presumptive).
+	 * The other people in that household are left for the CONTACTS phase as TPT. Everyone else
+	 * is enrolled as non-presumptive. With benRegIds, only those people are tried, up to limit.
+	 * A person is tried once in the walk, so a failure cannot spin inside this run. The next
+	 * run picks people who still have no id and FAILED rows.
 	 */
 	public void runEnrolment(List<Long> benRegIds, int limit, NikshayPhaseRun run) {
 		logger.debug("Enrolment run {} started", run.getContext().getJobRunId());
 		if (benRegIds == null) {
-			walkNaatVillages(run);
+			walkNaatVillages(run, limit);
 			return;
 		}
 		List<Long> candidateIds = nikshayIdGenerateRepository.findEnrolCandidateBenRegIds(benRegIds);
@@ -125,17 +126,22 @@ public class NikshayIdGenerateService {
 		enrolPage(classified, run);
 	}
 
-	// Every NAAT village, one page of households at a time, until that village is finished.
-	// Each page is enrolled before the next page is read.
-	private void walkNaatVillages(NikshayPhaseRun run) {
+	// NAAT villages, one page of households at a time, until limit new people have been taken.
+	// Each page is enrolled before the next page is read. People past the limit stay for the
+	// next run, which starts again at the villages and skips anyone already enrolled.
+	private void walkNaatVillages(NikshayPhaseRun run, int limit) {
 		long started = System.currentTimeMillis();
 		int pages = 0;
 		int ready = 0;
+		int cap = limit <= 0 ? 0 : limit;
 		List<Integer> villages = nikshayIdGenerateRepository.findNaatLoginVillageIds();
 		try {
 			for (List<Integer> villageBatch : batches(villages, 20)) {
+				if (ready >= cap) {
+					break;
+				}
 				long before = Long.MAX_VALUE;
-				while (true) {
+				while (ready < cap) {
 					List<Long> households = nikshayIdGenerateRepository.findLatestHouseholdIds(villageBatch, before,
 							200);
 					pages++;
@@ -149,13 +155,14 @@ public class NikshayIdGenerateService {
 						break;
 					}
 					before = nextBefore;
-					ready += enrolIds(nikshayIdGenerateRepository.findLatestMemberBenRegIds(households), run);
+					ready += enrolIds(nikshayIdGenerateRepository.findLatestMemberBenRegIds(households), run,
+							cap - ready);
 					if (households.size() < 200) {
 						break;
 					}
 				}
 				long beforePerson = Long.MAX_VALUE;
-				while (true) {
+				while (ready < cap) {
 					List<Long> individuals = nikshayIdGenerateRepository.findIndividualsWithoutHousehold(
 							villageBatch, beforePerson, 200);
 					pages++;
@@ -169,28 +176,36 @@ public class NikshayIdGenerateService {
 						break;
 					}
 					beforePerson = nextPerson;
-					ready += enrolIds(individuals, run);
+					ready += enrolIds(individuals, run, cap - ready);
 					if (individuals.size() < 200) {
 						break;
 					}
 				}
 			}
 		} finally {
-			logger.info("Enrolment walk finished in {} ms: {} villages, {} pages, {} people to enrol",
-					System.currentTimeMillis() - started, villages.size(), pages, ready);
+			logger.info("Enrolment walk finished in {} ms: {} villages, {} pages, {} people to enrol, cap {}",
+					System.currentTimeMillis() - started, villages.size(), pages, ready, cap);
 		}
 	}
 
-	// Runs the candidate filter and enrolment for one page of BenRegIds.
-	private int enrolIds(List<Long> ids, NikshayPhaseRun run) {
+	// Runs the candidate filter and enrolment for one page of BenRegIds, up to remaining people.
+	private int enrolIds(List<Long> ids, NikshayPhaseRun run, int remaining) {
+		if (remaining <= 0) {
+			return 0;
+		}
 		int ready = 0;
 		for (List<Long> memberBatch : batches(ids, 200)) {
+			if (ready >= remaining) {
+				break;
+			}
 			List<Long> candidateIds = nikshayIdGenerateRepository.findEnrolCandidateBenRegIds(memberBatch);
 			if (candidateIds.isEmpty()) {
 				continue;
 			}
 			Classified classified = classify(
 					nikshayIdGenerateRepository.findBeneficiariesByBenRegIds(candidateIds, true));
+			trim(classified.toEnrol, remaining - ready);
+			trim(classified.tpt, remaining - ready - classified.toEnrol.size());
 			if (classified.toEnrol.isEmpty() && classified.tpt.isEmpty()) {
 				continue;
 			}
@@ -198,6 +213,13 @@ public class NikshayIdGenerateService {
 			enrolPage(classified, run);
 		}
 		return ready;
+	}
+
+	private static void trim(List<?> people, int room) {
+		int keep = Math.max(room, 0);
+		if (people.size() > keep) {
+			people.subList(keep, people.size()).clear();
+		}
 	}
 
 	// One page after classification: people to enrol themselves, and TPT contacts of a positive person.
