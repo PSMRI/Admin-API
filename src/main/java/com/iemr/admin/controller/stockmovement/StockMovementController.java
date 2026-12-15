@@ -76,12 +76,18 @@ public class StockMovementController {
 	private final StockDocumentService documents;
 	private final com.iemr.admin.service.stockmovement.StockAdjustmentService adjustments;
 	private final com.iemr.admin.service.stockmovement.InventoryAlertService alerts;
+	private final com.iemr.admin.service.stockmovement.StockOpeningBalanceService openingBalances;
+	private final com.iemr.admin.service.stockmovement.StockDiscrepancyService discrepancies;
 
 	public StockMovementController(StockSupport support, StockLookupService lookups, StockTransferService transfers,
 			StockReceiptService receipts, StockLocalService local, StockDocumentService documents,
 			com.iemr.admin.service.stockmovement.StockAdjustmentService adjustments,
+			com.iemr.admin.service.stockmovement.StockOpeningBalanceService openingBalances,
+			com.iemr.admin.service.stockmovement.StockDiscrepancyService discrepancies,
 			com.iemr.admin.service.stockmovement.InventoryAlertService alerts) {
 		this.adjustments = adjustments;
+		this.openingBalances = openingBalances;
+		this.discrepancies = discrepancies;
 		this.alerts = alerts;
 		this.support = support;
 		this.lookups = lookups;
@@ -299,6 +305,40 @@ public class StockMovementController {
 	}
 
 	/* -------------------------- 3.7 Issue to Camp -------------------------- */
+
+	/* ------------------------- STOP-681 opening balance ------------------------- */
+
+	@Operation(summary = "S5.2 Opening balance: items, batches and quantities a store already holds (into stock at once, no approval)")
+	@PostMapping(value = "/openingBalance/save", headers = "Authorization", produces = "application/json")
+	public String saveOpeningBalance(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, openingBalances::save);
+	}
+
+	@Operation(summary = "S5.2 Correct an opening balance line: quantity / expiry / cost with a reason (stock moves by the difference, audited)")
+	@PostMapping(value = "/openingBalance/update", headers = "Authorization", produces = "application/json")
+	public String updateOpeningBalance(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, openingBalances::update);
+	}
+
+	@Operation(summary = "S5.2 Opening balance lines of a store (own location and below)")
+	@PostMapping(value = "/openingBalance/list", headers = "Authorization", produces = "application/json")
+	public String listOpeningBalance(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, true, openingBalances::list);
+	}
+
+	/* ------------------------- STOP-689 discrepancy closure ------------------------- */
+
+	@Operation(summary = "S7.4 Discrepancies of my store: direction Sent (I close them) / Incoming (I raised them), status, transferID")
+	@PostMapping(value = "/discrepancy/list", headers = "Authorization", produces = "application/json")
+	public String listDiscrepancies(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, discrepancies::list);
+	}
+
+	@Operation(summary = "S7.4 Close a discrepancy (sending store): Write-off, Re-dispatch (new transfer) or Return (transfer back), quantity, reason, remarks, date")
+	@PostMapping(value = "/discrepancy/close", headers = "Authorization", produces = "application/json")
+	public String closeDiscrepancy(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, discrepancies::close);
+	}
 
 	/* ------------------------- STOP-690 alerts ------------------------- */
 
