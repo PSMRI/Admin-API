@@ -22,9 +22,7 @@
 package com.iemr.admin.service.nikshayphasestatus;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -34,7 +32,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import com.iemr.admin.data.nikshay.NikshayJobHistoryLog;
-import com.iemr.admin.data.nikshayphasestatus.NikshayBeneficiaryType;
 import com.iemr.admin.data.nikshayphasestatus.NikshayPhase;
 import com.iemr.admin.data.nikshayphasestatus.NikshayPhaseCandidate;
 import com.iemr.admin.service.nikshayjoblog.NikshayJobRunContext;
@@ -44,9 +41,10 @@ import com.iemr.admin.service.nikshayjoblog.NikshayTriggerType;
  * The one automatic Ni-kshay job (BRD FR-19, section 11.2). NikshayJobSchedulingConfig
  * fires it with the cron in nikshay.job.cron (one cron for every phase), and
  * POST /nikshay/phase/job/run starts it by hand and returns once the run is accepted.
- * Only one whole run goes at a time. One run enrols at most 200 new people, then works
- * through at most 200 pending records (a chest X-ray, a sputum, a contact update, or a
- * transfer). The rest stay for the next run. A screen retry of one X-ray or sputum still
+ * Only one whole run goes at a time. One run enrols at most 200 new people. Chest X-ray,
+ * sputum, contacts, and transfer then each take at most 200 pending records that are
+ * ready to send. A pending row with no completed result stays pending and does not use
+ * that cap. The rest stay for the next run. A screen retry of one X-ray or sputum still
  * runs that phase for the chosen person and is not part of this cap. One JOB summary
  * row is written to nikshay_worker_job_history_log, with the picked, succeeded, failed, not
  * applicable and waiting counts of the run and of each pass as JSON in its message.
@@ -58,7 +56,7 @@ public class NikshayPhaseJob {
 	// Shown as triggered_by in the job history log
 	static final String TRIGGERED_BY = "nikshay-job";
 
-	// New people enrolled in one run, and pending records worked in that same run.
+	// New people enrolled in one run, and ready pending records taken in each phase.
 	// Anything past this stays pending for the next run.
 	private static final int RUN_CAP = 200;
 
@@ -102,9 +100,9 @@ public class NikshayPhaseJob {
 	}
 
 	/**
-	 * Runs enrolment for up to 200 new people, then up to 200 pending records, then returns
-	 * the JOB summary row. Used by the cron. Throws IllegalStateException when a whole run
-	 * is already going.
+	 * Runs enrolment for up to 200 new people, then up to 200 ready pending records in each
+	 * of chest X-ray, sputum, contacts, and transfer. Returns the JOB summary row. Used by
+	 * the cron. Throws IllegalStateException when a whole run is already going.
 	 */
 	public NikshayJobHistoryLog runAllPhases(NikshayJobRunContext context) {
 		claimRun();
@@ -145,14 +143,14 @@ public class NikshayPhaseJob {
 		NikshayJobRunSummary summary = new NikshayJobRunSummary();
 		long jobStarted = System.currentTimeMillis();
 		record(summary, NikshayPhase.ENROLMENT, 1, runWaiting(NikshayPhase.ENROLMENT, RUN_CAP, context));
-		int pendingLeft = RUN_CAP;
-		pendingLeft = finishPeople(context, summary, pendingLeft);
-		pendingLeft = drainUploads(NikshayPhase.XRAY_UPLOAD, 1, null, context, summary, pendingLeft);
-		pendingLeft = drainUploads(NikshayPhase.NAAT_UPLOAD, 1, null, context, summary, pendingLeft);
-		pendingLeft = drainUploads(NikshayPhase.CONTACTS, 1, null, context, summary, pendingLeft);
-		pendingLeft = drainUploads(NikshayPhase.XRAY_UPLOAD, 2, "CONTACT", context, summary, pendingLeft);
-		pendingLeft = drainUploads(NikshayPhase.NAAT_UPLOAD, 2, "CONTACT", context, summary, pendingLeft);
-		drainTransfers(context, summary, pendingLeft);
+		// Ready pending rows only. Enrolled people who are still waiting for a result are not
+		// picked here, so they cannot use up the cap before a completed chest X-ray or sputum.
+		drainUploads(NikshayPhase.XRAY_UPLOAD, 1, null, context, summary);
+		drainUploads(NikshayPhase.NAAT_UPLOAD, 1, null, context, summary);
+		drainUploads(NikshayPhase.CONTACTS, 1, null, context, summary);
+		drainUploads(NikshayPhase.XRAY_UPLOAD, 2, "CONTACT", context, summary);
+		drainUploads(NikshayPhase.NAAT_UPLOAD, 2, "CONTACT", context, summary);
+		drainTransfers(context, summary);
 		summary.finish();
 		logger.info("Ni-kshay job {} finished in {} ms: picked {}, succeeded {}, failed {}, not applicable {}, waiting {}",
 				context.getJobRunId(), System.currentTimeMillis() - jobStarted, summary.getPicked(),
@@ -160,128 +158,39 @@ public class NikshayPhaseJob {
 		return phaseRunService.saveSummary(context, summary);
 	}
 
-	// Enrolled people who are not transferred yet, within the pending-record cap: own tests,
-	// then an index patient's contacts and their tests. Returns how many of the cap remain.
-	private int finishPeople(NikshayJobRunContext context, NikshayJobRunSummary summary, int pendingLeft) {
-		if (pendingLeft <= 0) {
-			return 0;
-		}
-		List<NikshayPhaseCandidate> page = phaseStatusService.findEnrolledNotTransferred(Long.MAX_VALUE, RUN_CAP);
-		if (page.isEmpty()) {
-			return pendingLeft;
-		}
-		return finishPage(page, context, summary, pendingLeft);
-	}
-
-	private int finishPage(List<NikshayPhaseCandidate> page, NikshayJobRunContext context,
-			NikshayJobRunSummary summary, int pendingLeft) {
+	// Up to 200 pending rows that are ready to send. A person tried here is not asked again
+	// until the next run. Chest X-ray and sputum each have their own cap.
+	private void drainUploads(NikshayPhase phase, int pass, String beneficiaryType, NikshayJobRunContext context,
+			NikshayJobRunSummary summary) {
 		List<Long> ids = new ArrayList<>();
-		List<Long> indexIds = new ArrayList<>();
-		for (NikshayPhaseCandidate person : page) {
-			ids.add(person.getBenRegId());
-			if (person.getBeneficiaryType() == NikshayBeneficiaryType.INDEX) {
-				indexIds.add(person.getBenRegId());
-			}
-		}
-		pendingLeft = runOpen(summary, NikshayPhase.XRAY_UPLOAD, 1, ids, context, pendingLeft);
-		pendingLeft = runOpen(summary, NikshayPhase.NAAT_UPLOAD, 1, ids, context, pendingLeft);
-		List<Long> contactsOpen = stillOpen(NikshayPhase.CONTACTS, indexIds);
-		pendingLeft = runOpen(summary, NikshayPhase.CONTACTS, 1, contactsOpen, context, pendingLeft);
-		List<Long> contactIds = new ArrayList<>();
-		for (Long indexId : contactsOpen) {
-			for (Long contactId : phaseStatusService.findContactBenRegIds(indexId)) {
-				if (!ids.contains(contactId) && !contactIds.contains(contactId)) {
-					contactIds.add(contactId);
-				}
-			}
-		}
-		pendingLeft = runOpen(summary, NikshayPhase.XRAY_UPLOAD, 2, contactIds, context, pendingLeft);
-		return runOpen(summary, NikshayPhase.NAAT_UPLOAD, 2, contactIds, context, pendingLeft);
-	}
-
-	// Pending, in progress, or a failure the job already retries. Done and not-applicable stay
-	// as they are. A failure that waits for the screen (Ni-kshay rejected it, or the device
-	// is not set up) is left until that screen sets the row back to pending.
-	// Runs the phase for the open ids that still fit in this run's pending cap.
-	private int runOpen(NikshayJobRunSummary summary, NikshayPhase phase, int pass, List<Long> ids,
-			NikshayJobRunContext context, int pendingLeft) {
-		if (pendingLeft <= 0) {
-			return 0;
-		}
-		List<Long> open = stillOpen(phase, ids);
-		if (open.size() > pendingLeft) {
-			open = new ArrayList<>(open.subList(0, pendingLeft));
-		}
-		if (open.isEmpty()) {
-			return pendingLeft;
-		}
-		record(summary, phase, pass, runPeople(phase, open, context));
-		return noteCap(pendingLeft - open.size());
-	}
-
-	private List<Long> stillOpen(NikshayPhase phase, List<Long> ids) {
-		List<Long> open = new ArrayList<>();
-		if (ids == null || ids.isEmpty()) {
-			return open;
-		}
-		Set<Long> manualOnly = new HashSet<>(phaseStatusService.findWaitingForReprocess(phase, ids));
-		Set<Long> settled = new HashSet<>();
-		for (NikshayPhaseCandidate row : phaseStatusService.findRows(phase, ids)) {
-			String status = row.getStatus();
-			if ("DONE".equals(status) || "NOT_APPLICABLE".equals(status)
-					|| ("FAILED".equals(status) && manualOnly.contains(row.getBenRegId()))) {
-				settled.add(row.getBenRegId());
-			}
-		}
-		for (Long id : ids) {
-			if (!settled.contains(id)) {
-				open.add(id);
-			}
-		}
-		return open;
-	}
-
-	// Pending rows this run has not already taken, up to the records still left in the cap.
-	// A person tried here is not asked again until the next run.
-	private int drainUploads(NikshayPhase phase, int pass, String beneficiaryType, NikshayJobRunContext context,
-			NikshayJobRunSummary summary, int pendingLeft) {
-		if (pendingLeft <= 0) {
-			return 0;
-		}
-		List<Long> ids = new ArrayList<>();
-		for (NikshayPhaseCandidate candidate : phaseStatusService.findWaiting(phase, pendingLeft, beneficiaryType)) {
+		for (NikshayPhaseCandidate candidate : phaseStatusService.findWaiting(phase, RUN_CAP, beneficiaryType)) {
 			if (!ids.contains(candidate.getBenRegId())) {
 				ids.add(candidate.getBenRegId());
 			}
-			if (ids.size() >= pendingLeft) {
+			if (ids.size() >= RUN_CAP) {
 				break;
 			}
 		}
 		if (ids.isEmpty()) {
-			return pendingLeft;
-		}
-		record(summary, phase, pass, runPeople(phase, ids, context));
-		return noteCap(pendingLeft - ids.size());
-	}
-
-	// One transfer page, inside the same pending cap. The waiting query leaves an index inside
-	// two days of diagnosis with a contact still pending for a later run.
-	private void drainTransfers(NikshayJobRunContext context, NikshayJobRunSummary summary, int pendingLeft) {
-		if (pendingLeft <= 0) {
 			return;
 		}
-		NikshayPhaseMetrics metrics = runWaiting(NikshayPhase.TRANSFER_OUT, pendingLeft, context);
-		record(summary, NikshayPhase.TRANSFER_OUT, 1, metrics);
-		int picked = metrics.getPicked() == null ? 0 : metrics.getPicked();
-		noteCap(pendingLeft - picked);
+		record(summary, phase, pass, runPeople(phase, ids, context));
+		if (ids.size() >= RUN_CAP) {
+			logger.info("Ni-kshay job: {} pass {} stopped at {} pending records; the next run continues", phase,
+					pass, RUN_CAP);
+		}
 	}
 
-	private int noteCap(int pendingLeft) {
-		if (pendingLeft <= 0) {
-			logger.info("Ni-kshay job: stopped at {} pending records; the next run continues", RUN_CAP);
-			return 0;
+	// One transfer page of at most 200. The waiting query leaves an index inside two days of
+	// diagnosis with a contact still pending for a later run.
+	private void drainTransfers(NikshayJobRunContext context, NikshayJobRunSummary summary) {
+		NikshayPhaseMetrics metrics = runWaiting(NikshayPhase.TRANSFER_OUT, RUN_CAP, context);
+		record(summary, NikshayPhase.TRANSFER_OUT, 1, metrics);
+		int picked = metrics.getPicked() == null ? 0 : metrics.getPicked();
+		if (picked >= RUN_CAP) {
+			logger.info("Ni-kshay job: {} pass 1 stopped at {} pending records; the next run continues",
+					NikshayPhase.TRANSFER_OUT, RUN_CAP);
 		}
-		return pendingLeft;
 	}
 
 	private NikshayPhaseMetrics runPeople(NikshayPhase phase, List<Long> benRegIds, NikshayJobRunContext context) {
