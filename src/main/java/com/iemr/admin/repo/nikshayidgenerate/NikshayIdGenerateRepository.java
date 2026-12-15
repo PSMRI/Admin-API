@@ -61,25 +61,35 @@ public class NikshayIdGenerateRepository {
 	// another person's row. Rows created on the server are referenced by primary key: that row
 	// is used only when there is no VanSerialNo match and the same user created it and the
 	// mapping, so a number that merely collides (seen live) is not taken.
-	private static String rowId(String table, String key, String mappingAlias, String mappingColumn) {
-		String ref = mappingAlias + "." + mappingColumn;
-		return "COALESCE((SELECT MAX(x." + key + ") FROM db_identity." + table + " x "
-				+ "WHERE x.VanSerialNo = " + ref + " AND x.VanID = " + mappingAlias + ".VanID), "
-				+ "(SELECT y." + key + " FROM db_identity." + table + " y "
-				+ "WHERE y." + key + " = " + ref + " AND y.CreatedBy = " + mappingAlias + ".CreatedBy))";
-	}
+	private static final String DETAILS_ID_OF_M = "COALESCE("
+			+ "(SELECT MAX(x.BeneficiaryDetailsId) FROM db_identity.i_beneficiarydetails x "
+			+ "  WHERE x.VanSerialNo = m.BenDetailsId AND x.VanID = m.VanID), "
+			+ "(SELECT y.BeneficiaryDetailsId FROM db_identity.i_beneficiarydetails y "
+			+ "  WHERE y.BeneficiaryDetailsId = m.BenDetailsId AND y.CreatedBy = m.CreatedBy))";
 
-	private static String detailsId(String mappingAlias) {
-		return rowId("i_beneficiarydetails", "BeneficiaryDetailsId", mappingAlias, "BenDetailsId");
-	}
+	private static final String ADDRESS_ID_OF_M = "COALESCE("
+			+ "(SELECT MAX(x.BenAddressID) FROM db_identity.i_beneficiaryaddress x "
+			+ "  WHERE x.VanSerialNo = m.BenAddressID AND x.VanID = m.VanID), "
+			+ "(SELECT y.BenAddressID FROM db_identity.i_beneficiaryaddress y "
+			+ "  WHERE y.BenAddressID = m.BenAddressID AND y.CreatedBy = m.CreatedBy))";
 
-	private static String addressId(String mappingAlias) {
-		return rowId("i_beneficiaryaddress", "BenAddressID", mappingAlias, "BenAddressID");
-	}
+	private static final String CONTACTS_ID_OF_M = "COALESCE("
+			+ "(SELECT MAX(x.BenContactsID) FROM db_identity.i_beneficiarycontacts x "
+			+ "  WHERE x.VanSerialNo = m.BenContactsId AND x.VanID = m.VanID), "
+			+ "(SELECT y.BenContactsID FROM db_identity.i_beneficiarycontacts y "
+			+ "  WHERE y.BenContactsID = m.BenContactsId AND y.CreatedBy = m.CreatedBy))";
 
-	private static String contactsId(String mappingAlias) {
-		return rowId("i_beneficiarycontacts", "BenContactsID", mappingAlias, "BenContactsId");
-	}
+	private static final String DETAILS_ID_OF_MAP = "COALESCE("
+			+ "(SELECT MAX(x.BeneficiaryDetailsId) FROM db_identity.i_beneficiarydetails x "
+			+ "  WHERE x.VanSerialNo = map.BenDetailsId AND x.VanID = map.VanID), "
+			+ "(SELECT y.BeneficiaryDetailsId FROM db_identity.i_beneficiarydetails y "
+			+ "  WHERE y.BeneficiaryDetailsId = map.BenDetailsId AND y.CreatedBy = map.CreatedBy))";
+
+	private static final String CONTACTS_ID_OF_MAP = "COALESCE("
+			+ "(SELECT MAX(x.BenContactsID) FROM db_identity.i_beneficiarycontacts x "
+			+ "  WHERE x.VanSerialNo = map.BenContactsId AND x.VanID = map.VanID), "
+			+ "(SELECT y.BenContactsID FROM db_identity.i_beneficiarycontacts y "
+			+ "  WHERE y.BenContactsID = map.BenContactsId AND y.CreatedBy = map.CreatedBy))";
 
 	// Columns of the eligibility query (Q1 of NIKSHAY_ENROLLMENT.sql), shared with the
 	// all-negative household query and the contacts-by-id query
@@ -166,11 +176,11 @@ public class NikshayIdGenerateRepository {
 	// Contacts lookup by BenRegId. Starts at the beneficiary; the caller already chose the ids.
 	private static final String BENEFICIARY_FROM_BY_ID_SQL = "FROM db_identity.i_beneficiarymapping m "
 			+ "INNER JOIN db_identity.i_beneficiarydetails d "
-			+ "  ON d.BeneficiaryDetailsId = " + detailsId("m") + " AND d.Deleted = 0 "
+			+ "  ON d.BeneficiaryDetailsId = " + DETAILS_ID_OF_M + " AND d.Deleted = 0 "
 			+ "INNER JOIN db_identity.i_beneficiaryaddress ad "
-			+ "  ON ad.BenAddressID = " + addressId("m") + " AND ad.Deleted = 0 "
+			+ "  ON ad.BenAddressID = " + ADDRESS_ID_OF_M + " AND ad.Deleted = 0 "
 			+ "LEFT JOIN db_identity.i_beneficiarycontacts c "
-			+ "  ON c.BenContactsID = " + contactsId("m") + " "
+			+ "  ON c.BenContactsID = " + CONTACTS_ID_OF_M + " "
 			+ CLINICAL_JOINS_SQL
 			+ "LEFT JOIN db_identity.i_beneficiarydetails_rmnch rm "
 			+ "  ON rm.beneficiaryDetails_RmnchId = ( "
@@ -213,7 +223,7 @@ public class NikshayIdGenerateRepository {
 	// highest BenRegId first. benRegIdBefore is exclusive so the next page continues.
 	// i_beneficiaryaddress.PermVillageId holds the Ni-kshay village id; the household villageid
 	// does not, and can point at another village.
-	// Two index lookups (see rowId): mappings pointing at the address by VanSerialNo and VanID,
+	// Two index lookups (see DETAILS_ID_OF_M): mappings pointing at the address by VanSerialNo and VanID,
 	// and mappings by the same user pointing at it by primary key, with no VanSerialNo match.
 	private static final String VILLAGE_PEOPLE_IDS_SQL = "SELECT p.beneficiary_id FROM ( "
 			+ "SELECT m.BenRegId AS beneficiary_id "
@@ -289,7 +299,7 @@ public class NikshayIdGenerateRepository {
 			+ "'abnormal but tb not presumptive')";
 
 	// Who on this page can be enrolled. The mapping points at one details row and one address
-	// row (see rowId). The permanent address village already chose these people. Alive, and either no
+	// row (see DETAILS_ID_OF_M). The permanent address village already chose these people. Alive, and either no
 	// Ni-kshay id yet or the last enrolment failed. Someone already enrolled, including a
 	// TPT contact, is left out.
 	private static final String ENROL_CANDIDATE_IDS_SQL = "SELECT DISTINCT m.BenRegId AS beneficiary_id "
@@ -297,9 +307,9 @@ public class NikshayIdGenerateRepository {
 			+ "INNER JOIN db_identity.m_beneficiaryregidmapping mm "
 			+ "  ON mm.BenRegId = m.BenRegId AND mm.Deleted = 0 "
 			+ "INNER JOIN db_identity.i_beneficiarydetails d "
-			+ "  ON d.BeneficiaryDetailsId = " + detailsId("m") + " AND d.Deleted = 0 "
+			+ "  ON d.BeneficiaryDetailsId = " + DETAILS_ID_OF_M + " AND d.Deleted = 0 "
 			+ "INNER JOIN db_identity.i_beneficiaryaddress ad "
-			+ "  ON ad.BenAddressID = " + addressId("m") + " AND ad.Deleted = 0 "
+			+ "  ON ad.BenAddressID = " + ADDRESS_ID_OF_M + " AND ad.Deleted = 0 "
 			+ "WHERE m.Deleted = 0 "
 			+ "  AND m.BenRegId IN (:benRegIds) "
 			+ "  AND IFNULL(d.is_death, 0) = 0 "
@@ -395,9 +405,9 @@ public class NikshayIdGenerateRepository {
 			+ "LEFT JOIN db_identity.i_beneficiarymapping map "
 			+ "  ON map.BenRegId = rm.BeneficiaryRegID AND map.Deleted = 0 "
 			+ "LEFT JOIN db_identity.i_beneficiarydetails d2 "
-			+ "  ON d2.BeneficiaryDetailsId = " + detailsId("map") + " AND d2.Deleted = 0 "
+			+ "  ON d2.BeneficiaryDetailsId = " + DETAILS_ID_OF_MAP + " AND d2.Deleted = 0 "
 			+ "LEFT JOIN db_identity.i_beneficiarycontacts c "
-			+ "  ON c.BenContactsID = " + contactsId("map") + " "
+			+ "  ON c.BenContactsID = " + CONTACTS_ID_OF_MAP + " "
 			+ "LEFT JOIN db_iemr.tb_screening scr "
 			+ "  ON scr.id = ( "
 			+ "    SELECT s2.id FROM db_iemr.tb_screening s2 "
@@ -419,7 +429,7 @@ public class NikshayIdGenerateRepository {
 	// tb_suspected / tb_stoptb_diagnostics rows that don't have one yet
 	// Read first, then update by primary key: MySQL rejects an UPDATE whose subquery reads the
 	// same table (error 1093)
-	private static final String BEN_DETAILS_ID_SQL = "SELECT " + detailsId("m") + " AS details_id "
+	private static final String BEN_DETAILS_ID_SQL = "SELECT " + DETAILS_ID_OF_M + " AS details_id "
 			+ "FROM db_identity.i_beneficiarymapping m "
 			+ "WHERE m.BenRegId = :benRegId AND m.Deleted = 0 "
 			+ "ORDER BY m.BenMapId DESC LIMIT 1";
