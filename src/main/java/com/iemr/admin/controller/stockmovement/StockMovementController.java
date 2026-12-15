@@ -76,13 +76,16 @@ public class StockMovementController {
 	private final StockDocumentService documents;
 	private final com.iemr.admin.service.stockmovement.StockAdjustmentService adjustments;
 	private final com.iemr.admin.service.stockmovement.StockOpeningBalanceService openingBalances;
+	private final com.iemr.admin.service.stockmovement.StockDiscrepancyService discrepancies;
 
 	public StockMovementController(StockSupport support, StockLookupService lookups, StockTransferService transfers,
 			StockReceiptService receipts, StockLocalService local, StockDocumentService documents,
 			com.iemr.admin.service.stockmovement.StockAdjustmentService adjustments,
-			com.iemr.admin.service.stockmovement.StockOpeningBalanceService openingBalances) {
+			com.iemr.admin.service.stockmovement.StockOpeningBalanceService openingBalances,
+			com.iemr.admin.service.stockmovement.StockDiscrepancyService discrepancies) {
 		this.adjustments = adjustments;
 		this.openingBalances = openingBalances;
+		this.discrepancies = discrepancies;
 		this.support = support;
 		this.lookups = lookups;
 		this.transfers = transfers;
@@ -318,6 +321,20 @@ public class StockMovementController {
 	@PostMapping(value = "/openingBalance/list", headers = "Authorization", produces = "application/json")
 	public String listOpeningBalance(@RequestBody(required = false) String body, HttpServletRequest request) {
 		return run(request, body, true, openingBalances::list);
+	}
+
+	/* ------------------------- STOP-689 discrepancy closure ------------------------- */
+
+	@Operation(summary = "S7.4 Discrepancies of my store: direction Sent (I close them) / Incoming (I raised them), status, transferID")
+	@PostMapping(value = "/discrepancy/list", headers = "Authorization", produces = "application/json")
+	public String listDiscrepancies(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, discrepancies::list);
+	}
+
+	@Operation(summary = "S7.4 Close a discrepancy (sending store): Write-off, Re-dispatch (new transfer) or Return (transfer back), quantity, reason, remarks, date")
+	@PostMapping(value = "/discrepancy/close", headers = "Authorization", produces = "application/json")
+	public String closeDiscrepancy(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, discrepancies::close);
 	}
 
 	/* ------------------------- S9.4 adjustment / reversal ------------------------- */

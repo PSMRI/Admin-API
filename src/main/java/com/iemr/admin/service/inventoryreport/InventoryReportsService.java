@@ -662,8 +662,13 @@ public class InventoryReportsService {
 		t.col("date", "Date", 10).col("transferNo", "Transfer No", 18).col("receiptNo", "Receipt No", 18)
 				.col("senderStore", "Sender", 18).col("receiverStore", "Receiver", 18).col("itemName", "Item", 22)
 				.col("batchNo", "Batch", 10).col("shortQty", "Short", 6).col("damagedQty", "Damaged", 6)
-				.col("reason", "Reason", 12).col("remarks", "Remarks", 20).col("status", "Closure", 10)
+				.col("reason", "Reason", 12).col("remarks", "Remarks", 20).col("status", "Status", 10)
+				.col("closedQty", "Closed Qty", 8).col("closures", "Closure (type qty, transfer)", 24)
 				.col("closedBy", "Closed By", 12).col("closedDate", "Closed On", 10);
+		// STOP-689: closures exist once db/stock_discrepancy_closure.sql has run
+		boolean closures = ((Number) em.createNativeQuery("SELECT COUNT(*) FROM information_schema.TABLES "
+				+ "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't_stock_discrepancy_closure'").getSingleResult())
+				.intValue() > 0;
 		Map<Integer, Store> stores = scope(ctx, f);
 		if (stores.isEmpty()) {
 			return t;
@@ -674,7 +679,12 @@ public class InventoryReportsService {
 		String status = f.get("status");
 		Query q = em.createNativeQuery("SELECT d.CreatedDate, tm.MovementNumber, rm.MovementNumber, sf.FacilityName, "
 				+ "rf.FacilityName, TRIM(i.ItemName), d.BatchNo, d.ShortQty, d.DamagedQty, d.Reason, d.Remarks, d.Status, "
-				+ "d.ClosedBy, d.ClosedDate FROM t_stock_discrepancy d "
+				+ "d.ClosedBy, d.ClosedDate, "
+				+ (closures ? "COALESCE(d.ClosedQty, 0), (SELECT GROUP_CONCAT(CONCAT(c.ClosureType, ' ', c.Quantity, "
+						+ "COALESCE(CONCAT(', ', cm.MovementNumber), '')) ORDER BY c.ClosureID SEPARATOR '; ') "
+						+ "FROM t_stock_discrepancy_closure c LEFT JOIN t_inventory_movement cm ON cm.MovementID = c.MovementID "
+						+ "WHERE c.DiscrepancyID = d.DiscrepancyID) " : "0, NULL ")
+				+ "FROM t_stock_discrepancy d "
 				+ "LEFT JOIN t_inventory_movement tm ON tm.MovementID = d.TransferID "
 				+ "LEFT JOIN t_inventory_movement rm ON rm.MovementID = d.ReceiptID "
 				+ "LEFT JOIN m_facility sf ON sf.FacilityID = d.SenderFacilityID "
@@ -711,6 +721,8 @@ public class InventoryReportsService {
 			m.put("reason", l[9]);
 			m.put("remarks", l[10]);
 			m.put("status", l[11]);
+			m.put("closedQty", toIntOrZero(l[14]));
+			m.put("closures", l[15]);
 			m.put("closedBy", l[12]);
 			m.put("closedDate", StockSupport.timestampStr(l[13]));
 			t.rows.add(m);
