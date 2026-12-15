@@ -27,9 +27,10 @@ import org.springframework.stereotype.Component;
 
 
 /**
- * Chest X-ray payload for Ni-kshay's AddDiagnosticsTest: type "Chest X Ray", sample
- * absent / result present. "AI Invalid Result" has no Ni-kshay option; FLW-API closes
- * those orders, so they never reach the upload.
+ * Chest X-ray payload for Ni-kshay's AddDiagnosticsTest: type "Chest X Ray", result
+ * present, no sample. The form's Final Interpretation is Normal, Abnormal - Suggestive
+ * of TB, or Abnormal - Not Suggestive of TB. "AI Invalid Result" has no Ni-kshay option;
+ * FLW-API closes those orders, so they never reach the upload.
  */
 @Component
 public class XrayTestPayloadBuilder extends DiagnosticsTestPayloadBuilder {
@@ -55,6 +56,11 @@ public class XrayTestPayloadBuilder extends DiagnosticsTestPayloadBuilder {
 	@Override
 	protected String nikshayTestType() {
 		return "Chest X Ray";
+	}
+
+	@Override
+	protected boolean sendsSample() {
+		return false;
 	}
 
 	@Override

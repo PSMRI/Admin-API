@@ -686,6 +686,32 @@ public class NikshayPhaseStatusRepository {
 				new MapSqlParameterSource("indexBenRegId", indexBenRegId), Long.class);
 	}
 
+	// Enrolled people who have not been transferred yet, one page, highest BenRegId first.
+	// benRegIdBefore is exclusive so the next page continues. Their orders are read later by id.
+	private static final String ENROLLED_NOT_TRANSFERRED_SQL = """
+			SELECT e.ben_reg_id, e.beneficiary_id, e.beneficiary_type, e.index_ben_reg_id, e.status
+			FROM db_iemr.nikshay_beneficiary_phase_status e
+			WHERE e.phase = 'ENROLMENT'
+			  AND e.status = 'DONE'
+			  AND e.ben_reg_id < :benRegIdBefore
+			  AND NOT EXISTS (SELECT 1
+			                  FROM db_iemr.nikshay_beneficiary_phase_status transfer
+			                  WHERE transfer.ben_reg_id = e.ben_reg_id
+			                    AND transfer.phase = 'TRANSFER_OUT'
+			                    AND transfer.status = 'DONE')
+			ORDER BY e.ben_reg_id DESC
+			LIMIT :limit
+			""";
+
+	/** One page of enrolled people who are not transferred out yet. */
+	public List<NikshayPhaseCandidate> findEnrolledNotTransferred(long benRegIdBefore, int limit) {
+		MapSqlParameterSource params = new MapSqlParameterSource();
+		params.addValue("benRegIdBefore", benRegIdBefore);
+		params.addValue("limit", limit);
+		return new NamedParameterJdbcTemplate(dataSource).query(ENROLLED_NOT_TRANSFERRED_SQL, params,
+				(rs, rowNum) -> mapCandidate(rs));
+	}
+
 	/** The given beneficiaries' rows for the phase; a beneficiary with no row is left out. */
 	public List<NikshayPhaseCandidate> findRows(String phase, List<Long> benRegIds) {
 		MapSqlParameterSource params = new MapSqlParameterSource();
