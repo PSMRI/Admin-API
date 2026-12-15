@@ -416,10 +416,12 @@ public class StockReceiptService {
 	/* ------------------------------------------------------------------ */
 
 	private void requireReceiver(StockContext ctx) {
-		support.requireLevel(ctx, "receive stock", StockContext.STATE, StockContext.DISTRICT, StockContext.BLOCK);
+		// National receives only returns of damaged items (STOP-689 discrepancy Return)
+		support.requireLevel(ctx, "receive stock", StockContext.NATIONAL, StockContext.STATE, StockContext.DISTRICT,
+				StockContext.BLOCK);
 		if (!ctx.approver && !ctx.requester) {
-			throw StockException.forbidden("Only a State / District Store Manager or a Block / TU Store User can "
-					+ "receive stock");
+			throw StockException.forbidden("Only a National / State / District Store Manager or a Block / TU Store User "
+					+ "can receive stock");
 		}
 	}
 
