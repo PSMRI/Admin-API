@@ -427,6 +427,14 @@ public class StockTransferService {
 					.setParameter("b", batchNo).setParameter("e", tk.expiryDate).setParameter("q", qty)
 					.setParameter("c", tk.unitCost == null ? null : tk.unitCost.setScale(2, RoundingMode.HALF_UP))
 					.setParameter("rem", str(i, "remarks")).executeUpdate();
+			// Smart suggestions: the rebalance suggestion this line came from ("batchID:toFacilityID"),
+			// on the line or for the whole transfer; counted in expirySavedThisMonth once received
+			String suggestionRef = str(i, "suggestionRef") != null ? str(i, "suggestionRef") : str(body, "suggestionRef");
+			if (suggestionRef != null && !suggestionRef.isBlank() && hasSuggestionRef()) {
+				em.createNativeQuery("UPDATE t_inventory_movement_line SET SuggestionRef = :r WHERE MovementLineID = "
+						+ "LAST_INSERT_ID()").setParameter("r", suggestionRef.trim().length() > 100
+								? suggestionRef.trim().substring(0, 100) : suggestionRef.trim()).executeUpdate();
+			}
 			support.ledger(ctx.storeId, itemId, batchNo, tk.expiryDate, "TRANSFER_OUT", 0, qty, tk.unitCost,
 					"TRANSFER", transferId, number, ctx.userName);
 		}
@@ -789,5 +797,17 @@ public class StockTransferService {
 		m.put("items", items);
 		m.put("totalCount", totalCount);
 		return m;
+	}
+
+	private Boolean suggestionRefColumn;
+
+	/** t_inventory_movement_line.SuggestionRef exists once db/inventory_suggestions.sql has run. */
+	private boolean hasSuggestionRef() {
+		if (suggestionRefColumn == null) {
+			suggestionRefColumn = ((Number) em.createNativeQuery("SELECT COUNT(*) FROM information_schema.COLUMNS "
+					+ "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't_inventory_movement_line' "
+					+ "AND COLUMN_NAME = 'SuggestionRef'").getSingleResult()).intValue() > 0;
+		}
+		return suggestionRefColumn;
 	}
 }
