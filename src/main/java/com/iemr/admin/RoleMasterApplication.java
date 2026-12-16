@@ -37,6 +37,7 @@ import com.iemr.admin.utils.config.ConfigProperties;
 
 @SpringBootApplication
 @EnableCaching(proxyTargetClass = true)
+@org.springframework.scheduling.annotation.EnableScheduling // STOP-690 daily inventory alerts
 public class RoleMasterApplication {
 
 	public static void main(String[] args) {
