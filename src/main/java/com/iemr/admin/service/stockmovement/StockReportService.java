@@ -51,11 +51,11 @@ import jakarta.persistence.Query;
 public class StockReportService {
 
 	/** Movement types that bring stock in for a reason other than a return. */
-	private static final String RECEIVED = "'STOCK_ENTRY','RECEIPT_IN','LOCAL_PURCHASE'";
+	private static final String RECEIVED = "'STOCK_ENTRY','RECEIPT_IN','LOCAL_PURCHASE','PHYSICAL_STOCK_ENTRY'";
 	/** Stock coming back: camp returns and cancelled transfers. */
 	private static final String RETURNED = "'CAMP_RETURN','TRANSFER_CANCEL'";
 	/** Stock going out of the store to a lower store or a camp. */
-	private static final String ISSUED = "'TRANSFER_OUT','CAMP_ISSUE'";
+	private static final String ISSUED = "'TRANSFER_OUT','CAMP_ISSUE','PATIENT_ISSUE'";
 
 	@PersistenceContext
 	private EntityManager em;
@@ -308,6 +308,41 @@ public class StockReportService {
 				+ "JOIN t_stock_invoice si ON si.StockInvoiceID = l.StockInvoiceID "
 				+ "WHERE l.StockInvoiceID = :id AND l.Deleted = 0").setParameter("f", facilityId)
 				.setParameter("u", user).setParameter("id", stockInvoiceId).executeUpdate();
+	}
+
+	/**
+	 * STOP-697: ledger entries (PHYSICAL_STOCK_ENTRY, stock in) of a physical stock entry saved by
+	 * /physicalStockEntry: one per stock row it added. Same transaction as the stock rows.
+	 */
+	@Transactional
+	public int postPhysicalStockEntry(Integer phyEntryId, String refNo, String user) {
+		return em.createNativeQuery("INSERT INTO t_stock_ledger (FacilityID, ItemID, BatchNo, ExpiryDate, MovementType, "
+				+ "InQty, OutQty, UnitCost, RefType, RefID, RefNo, CreatedBy) SELECT e.FacilityID, e.ItemID, e.BatchNo, "
+				+ "e.ExpiryDate, 'PHYSICAL_STOCK_ENTRY', e.Quantity, 0, "
+				+ "CASE WHEN e.Quantity > 0 AND e.TotalCostPrice IS NOT NULL THEN ROUND(e.TotalCostPrice / e.Quantity, 2) END, "
+				+ "'PHYSICAL_STOCK_ENTRY', e.EntryTypeID, LEFT(COALESCE(:ref, CONCAT('PHY-', e.EntryTypeID)), 50), "
+				+ "LEFT(COALESCE(:u, e.CreatedBy, 'system'), 100) FROM t_itemstockentry e "
+				+ "WHERE e.EntryType = 'physicalStockEntry' AND e.EntryTypeID = :id AND e.Quantity > 0 "
+				+ "AND (e.Deleted IS NULL OR e.Deleted = 0)")
+				.setParameter("ref", refNo).setParameter("u", user).setParameter("id", phyEntryId).executeUpdate();
+	}
+
+	/**
+	 * STOP-697: ledger entries (stock out) of the stock exits of an issue, e.g. a patient issue saved by
+	 * /stockExit: one per batch the issue took stock from. Same transaction as the stock update.
+	 */
+	@Transactional
+	public int postStockExit(String movementType, String exitType, Integer exitTypeId, String user) {
+		return em.createNativeQuery("INSERT INTO t_stock_ledger (FacilityID, ItemID, BatchNo, ExpiryDate, MovementType, "
+				+ "InQty, OutQty, UnitCost, RefType, RefID, RefNo, CreatedBy) SELECT e.FacilityID, e.ItemID, e.BatchNo, "
+				+ "e.ExpiryDate, :t, 0, x.Quantity, "
+				+ "CASE WHEN e.Quantity > 0 AND e.TotalCostPrice IS NOT NULL THEN ROUND(e.TotalCostPrice / e.Quantity, 2) END, "
+				+ ":t, x.ExitTypeID, LEFT(CONCAT(x.ExitType, '-', x.ExitTypeID), 50), "
+				+ "LEFT(COALESCE(:u, x.CreatedBy, 'system'), 100) FROM t_itemstockexit x "
+				+ "JOIN t_itemstockentry e ON e.ItemStockEntryID = x.ItemStockEntryID "
+				+ "WHERE x.ExitType = :xt AND x.ExitTypeID = :id AND x.Quantity > 0 AND (x.Deleted IS NULL OR x.Deleted = 0)")
+				.setParameter("t", movementType).setParameter("xt", exitType).setParameter("u", user)
+				.setParameter("id", exitTypeId).executeUpdate();
 	}
 
 	private static Map<String, Object> page(Integer store, List<Map<String, Object>> rows, int pageNo, int pageSize) {

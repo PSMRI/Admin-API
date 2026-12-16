@@ -46,6 +46,10 @@ public class StockExitServiceImpl implements StockExitService {
 	StockEntryService stockEntryService;
 
 	@Autowired
+	@org.springframework.context.annotation.Lazy
+	com.iemr.admin.service.stockmovement.StockReportService stockReportService;
+
+	@Autowired
 	ItemStockExitRepo itemStockExitRepo;
 
 	@Autowired
@@ -55,6 +59,7 @@ public class StockExitServiceImpl implements StockExitService {
 	ItemService itemService;
 
 	@Override
+	@org.springframework.transaction.annotation.Transactional
 	public Integer issuePatientDrugs(T_PatientIssue patientIssue) {
 		// TODO Auto-generated method stub
 		Integer returnvalue = 0;
@@ -85,6 +90,10 @@ public class StockExitServiceImpl implements StockExitService {
 		}
 		itemStockExitRepo.saveAll(itemissueListUpdated);
 		stockEntryService.updateStocks(itemissueListUpdated);
+		// STOP-697 (S9.4): every stock movement is written to the stock ledger
+		stockReportService.postStockExit("PatientIssue".equalsIgnoreCase(issueType) ? "PATIENT_ISSUE"
+				: issueType.toUpperCase(java.util.Locale.ROOT), issueType, issueID,
+				itemissueListUpdated.isEmpty() ? null : itemissueListUpdated.get(0).getCreatedBy());
 		i = 1;
 		return i;
 	}
