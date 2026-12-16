@@ -352,13 +352,13 @@ class EmployeeMasterWriteControllerTest extends EmployeeMasterFixture {
     @DisplayName("createNewUser should answer HTTP 400 when the request fails its checks")
     void createNewUser_shouldAnswer400WhenChecksFail() throws Exception {
         when(employeeMasterInter.createNewUser(anyList()))
-                .thenThrow(new IllegalArgumentException("WhatsApp number is required"));
+                .thenThrow(new IllegalArgumentException("Email ID is required"));
 
         ResponseEntity<String> response = controller.createNewUser("[{\"userName\":\"dr.anil\"}]", request);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
         assertGenericFailure(response.getBody());
-        assertTrue(response.getBody().contains("WhatsApp number is required"));
+        assertTrue(response.getBody().contains("Email ID is required"));
     }
 
     @Test

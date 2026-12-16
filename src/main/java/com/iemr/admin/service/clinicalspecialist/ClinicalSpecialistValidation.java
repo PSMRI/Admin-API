@@ -24,8 +24,6 @@ package com.iemr.admin.service.clinicalspecialist;
 import java.util.List;
 import java.util.regex.Pattern;
 
-import com.iemr.admin.data.clinicalspecialist.SpecialistType;
-
 /**
  * Checks shared by doctor registration and doctor edit (Remote X-ray Review PRD, FR-01 to FR-03),
  * so both apply exactly the same rules.
@@ -41,7 +39,7 @@ final class ClinicalSpecialistValidation {
 
 	/** Adds a message to errors for each missing or badly formatted doctor detail. */
 	static void checkDetails(List<String> errors, String firstName, String contactNo, String whatsAppNo,
-			String emailID, String specialistType) {
+			String emailID) {
 		if (isBlank(firstName)) {
 			errors.add("Name is required");
 		}
@@ -50,20 +48,14 @@ final class ClinicalSpecialistValidation {
 		} else if (!MOBILE.matcher(contactNo).matches()) {
 			errors.add("Phone number must be a 10-digit Indian mobile number");
 		}
-		if (isBlank(whatsAppNo)) {
-			errors.add("WhatsApp number is required");
-		} else if (!MOBILE.matcher(whatsAppNo).matches()) {
+		// WhatsApp number is optional; when given it must be a mobile number
+		if (!isBlank(whatsAppNo) && !MOBILE.matcher(whatsAppNo).matches()) {
 			errors.add("WhatsApp number must be a 10-digit Indian mobile number");
 		}
 		if (isBlank(emailID)) {
 			errors.add("Email ID is required");
 		} else if (!EMAIL.matcher(emailID).matches()) {
 			errors.add("Email ID is not valid");
-		}
-		if (isBlank(specialistType)) {
-			errors.add("Specialist type is required");
-		} else if (!isSpecialistType(specialistType)) {
-			errors.add("Specialist type must be one of MEDICAL_OFFICER, CHEST_PHYSICIAN, RADIOLOGIST, OTHER");
 		}
 	}
 
@@ -85,14 +77,5 @@ final class ClinicalSpecialistValidation {
 
 	static boolean isBlank(String value) {
 		return value == null || value.trim().isEmpty();
-	}
-
-	static boolean isSpecialistType(String value) {
-		for (SpecialistType type : SpecialistType.values()) {
-			if (type.name().equals(value)) {
-				return true;
-			}
-		}
-		return false;
 	}
 }

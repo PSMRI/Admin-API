@@ -730,6 +730,7 @@ class EmployeeMasterServiceImplTest {
         void getEmployeeDetails4_shouldAddClinicianSpecialistDetails() {
             V_Showuser user = new V_Showuser();
             user.setUserID(USER_ID);
+            user.setDesignationName("Doctor");
             M_User1 record = new M_User1();
             record.setUserID(USER_ID);
             record.setIsClinicianSpecialist(Boolean.TRUE);
@@ -738,7 +739,6 @@ class EmployeeMasterServiceImplTest {
             record.setRegistrationNo("NMC-1");
             record.setPlaceOfWork("DH Raipur");
             record.setSpecialisation("Pulmonology");
-            record.setSpecialistType("CHEST_PHYSICIAN");
             when(v_ShowuserRepo.EmployeeDetails4(77)).thenReturn(new ArrayList<>(List.of(user)));
             when(employeeMasterRepoo.findByUserIDIn(anyList())).thenReturn(new ArrayList<>(List.of(record)));
 
@@ -750,7 +750,6 @@ class EmployeeMasterServiceImplTest {
             assertEquals("NMC-1", enriched.getRegistrationNo());
             assertEquals("DH Raipur", enriched.getPlaceOfWork());
             assertEquals("Pulmonology", enriched.getSpecialisation());
-            assertEquals("CHEST_PHYSICIAN", enriched.getSpecialistType());
         }
 
         @Test
@@ -768,6 +767,26 @@ class EmployeeMasterServiceImplTest {
 
             assertFalse(enriched.getIsClinicianSpecialist());
             assertNull(enriched.getWhatsAppNo());
+        }
+
+        @Test
+        @DisplayName("should add the details of a doctor who is not yet a Clinical Specialist")
+        void getEmployeeDetails4_shouldAddDetailsOfDoctorWithoutFlag() {
+            V_Showuser user = new V_Showuser();
+            user.setUserID(USER_ID);
+            user.setDesignationName(" doctor ");
+            M_User1 record = new M_User1();
+            record.setUserID(USER_ID);
+            record.setWhatsAppNo("9437012345");
+            record.setSpecialisation("Pulmonology");
+            when(v_ShowuserRepo.EmployeeDetails4(77)).thenReturn(new ArrayList<>(List.of(user)));
+            when(employeeMasterRepoo.findByUserIDIn(anyList())).thenReturn(new ArrayList<>(List.of(record)));
+
+            V_Showuser enriched = service.getEmployeeDetails4(77).get(0);
+
+            assertFalse(enriched.getIsClinicianSpecialist());
+            assertEquals("9437012345", enriched.getWhatsAppNo());
+            assertEquals("Pulmonology", enriched.getSpecialisation());
         }
 
         @Test

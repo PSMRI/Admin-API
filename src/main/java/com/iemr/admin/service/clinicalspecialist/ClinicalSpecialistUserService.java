@@ -34,9 +34,10 @@ import com.iemr.admin.repo.clinicalspecialist.ClinicalSpecialistRepo;
 
 /**
  * Clinical Specialist doctors are registered and edited with the Employee Master APIs
- * (/createNewUser, /editUserDetails), sending isClinicianSpecialist = true and the doctor's extra
- * details (Remote X-ray Review PRD, FR-01 to FR-03, FR-08). This class checks those details and keeps
- * them only for doctors. The "Clinical Specialist" role is mapped like any other role.
+ * (/createNewUser, /editUserDetails). A user is a doctor when their designation is "Doctor": their extra
+ * details (Remote X-ray Review PRD, FR-01 to FR-03, FR-08) are checked and kept; other users are saved
+ * without them. m_user.IsClinicianSpecialist is not set here. The "Clinical Specialist" role is mapped like
+ * any other role.
  */
 @Service
 public class ClinicalSpecialistUserService {
@@ -45,15 +46,16 @@ public class ClinicalSpecialistUserService {
 	private ClinicalSpecialistRepo doctorRepo;
 
 	/**
-	 * Before /createNewUser saves: checks every doctor in the request, and clears the doctor fields of
-	 * the other users. Throws IllegalArgumentException listing all problems; nothing is saved then.
+	 * Before /createNewUser saves: checks every doctor (designation "Doctor") in the request, and
+	 * clears the doctor fields of the other users. Throws IllegalArgumentException listing all problems;
+	 * nothing is saved then.
 	 */
 	public void checkNewUsers(List<M_User1> users) {
 		List<String> errors = new ArrayList<>();
 		Set<String> phones = new HashSet<>();
 		Set<String> emails = new HashSet<>();
 		for (M_User1 user : users) {
-			if (!isDoctor(user)) {
+			if (!isDoctorDesignation(user.getDesignationID())) {
 				clearDoctorDetails(user);
 				continue;
 			}
@@ -73,13 +75,15 @@ public class ClinicalSpecialistUserService {
 	}
 
 	/**
-	 * For /editUserDetails, before the saved user is changed. When the user is a doctor (in the request or
-	 * already saved as one), checks the edited details and copies the doctor fields onto the saved user.
-	 * Doctor fields the request leaves out keep their saved values. Other users are left as they are.
+	 * For /editUserDetails, before the saved user is changed. The edit saves the request's designation, so
+	 * that decides: a doctor's edited details are checked and the doctor fields are copied onto the saved
+	 * user (fields the request leaves out keep their saved values). A user who is not a doctor after the
+	 * edit is saved without doctor details.
 	 */
 	public void applyEdit(M_User1 request, M_User1 saved) {
-		// 1. Not a doctor in the request and not saved as one: nothing to check
-		if (!isDoctor(request) && !isDoctor(saved)) {
+		// 1. Not a doctor after the edit: no doctor details
+		if (!isDoctorDesignation(request.getDesignationID())) {
+			clearDoctorDetails(saved);
 			return;
 		}
 		// 2. Doctor fields missing from the request keep their saved values
@@ -87,13 +91,11 @@ public class ClinicalSpecialistUserService {
 
 		// 3. Check the details as they will be after the edit, then copy the doctor fields
 		ClinicalSpecialistValidation.throwIfAny(check(request, saved.getUserID()));
-		saved.setIsClinicianSpecialist(true);
 		saved.setWhatsAppNo(request.getWhatsAppNo());
 		saved.setPlace(request.getPlace());
 		saved.setRegistrationNo(request.getRegistrationNo());
 		saved.setPlaceOfWork(request.getPlaceOfWork());
 		saved.setSpecialisation(request.getSpecialisation());
-		saved.setSpecialistType(request.getSpecialistType());
 	}
 
 	/** Trims the doctor's details and returns what is wrong with them; excludeUserID is the doctor's own record. */
@@ -101,7 +103,7 @@ public class ClinicalSpecialistUserService {
 		trimDoctorDetails(user);
 		List<String> errors = new ArrayList<>();
 		ClinicalSpecialistValidation.checkDetails(errors, user.getFirstName(), user.getContactNo(),
-				user.getWhatsAppNo(), user.getEmailID(), user.getSpecialistType());
+				user.getWhatsAppNo(), user.getEmailID());
 		if (user.getContactNo() != null && doctorRepo.countDoctorsWithPhone(user.getContactNo(), excludeUserID) > 0) {
 			errors.add("Phone number is already registered to another doctor");
 		}
@@ -111,8 +113,9 @@ public class ClinicalSpecialistUserService {
 		return errors;
 	}
 
-	private static boolean isDoctor(M_User1 user) {
-		return Boolean.TRUE.equals(user.getIsClinicianSpecialist());
+	/** True when the designation is "Doctor". */
+	private boolean isDoctorDesignation(Integer designationID) {
+		return designationID != null && doctorRepo.countDoctorDesignation(designationID) > 0;
 	}
 
 	/** Fills each doctor field the request did not send (null) with the saved value. */
@@ -132,9 +135,6 @@ public class ClinicalSpecialistUserService {
 		if (request.getSpecialisation() == null) {
 			request.setSpecialisation(saved.getSpecialisation());
 		}
-		if (request.getSpecialistType() == null) {
-			request.setSpecialistType(saved.getSpecialistType());
-		}
 	}
 
 	private static void trimDoctorDetails(M_User1 user) {
@@ -146,16 +146,13 @@ public class ClinicalSpecialistUserService {
 		user.setRegistrationNo(ClinicalSpecialistValidation.trim(user.getRegistrationNo()));
 		user.setPlaceOfWork(ClinicalSpecialistValidation.trim(user.getPlaceOfWork()));
 		user.setSpecialisation(ClinicalSpecialistValidation.trim(user.getSpecialisation()));
-		user.setSpecialistType(ClinicalSpecialistValidation.trim(user.getSpecialistType()));
 	}
 
 	private static void clearDoctorDetails(M_User1 user) {
-		user.setIsClinicianSpecialist(false);
 		user.setWhatsAppNo(null);
 		user.setPlace(null);
 		user.setRegistrationNo(null);
 		user.setPlaceOfWork(null);
 		user.setSpecialisation(null);
-		user.setSpecialistType(null);
 	}
 }

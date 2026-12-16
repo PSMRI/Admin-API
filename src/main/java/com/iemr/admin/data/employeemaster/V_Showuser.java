@@ -283,10 +283,6 @@ public class V_Showuser {
 	   @Transient
 	   private String specialisation;
 
-	   @Expose
-	   @Transient
-	   private String specialistType;
-
 	 
 	 
 	 
@@ -1033,14 +1029,6 @@ public class V_Showuser {
 
 	public void setSpecialisation(String specialisation) {
 		this.specialisation = specialisation;
-	}
-
-	public String getSpecialistType() {
-		return specialistType;
-	}
-
-	public void setSpecialistType(String specialistType) {
-		this.specialistType = specialistType;
 	}
 
 

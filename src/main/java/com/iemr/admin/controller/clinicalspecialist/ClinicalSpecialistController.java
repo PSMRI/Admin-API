@@ -40,7 +40,7 @@ import io.swagger.v3.oas.annotations.Operation;
 
 /**
  * Admin reads the camps of Clinical Specialist doctors. Everything else uses the existing Employee Master
- * APIs: register and edit with /createNewUser and /editUserDetails (isClinicianSpecialist = true), set camps
+ * APIs: register and edit with /createNewUser and /editUserDetails (designation "Doctor"), set camps
  * with "vanIDs" on /userRoleMappings and /updateUserRoleMapping, deactivate and activate as for any user.
  *
  * Every endpoint answers HTTP 200 with the standard AMRIT body

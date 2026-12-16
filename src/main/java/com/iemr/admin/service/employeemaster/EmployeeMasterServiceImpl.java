@@ -464,8 +464,10 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 			}
 			stopTBTeamService.applyTeam(mapping.getUserID(), mapping.getProviderServiceMapID(), vanID);
 		}
+		// Clinical Specialist role of a Doctor: save the camps and mark the user as a Clinical Specialist
 		for (M_UserServiceRoleMapping2 mapping : resList1) {
 			clinicalSpecialistCampService.saveCamps(mapping, mapping.getCreatedBy());
+			clinicalSpecialistCampService.markDoctor(mapping);
 		}
 		return reslist;
 	}
@@ -966,7 +968,7 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 	@Override
 	public ArrayList<M_User1> createNewUser(List<M_User1> newUserData) throws Exception {
 
-		// Clinical Specialist doctors (isClinicianSpecialist = true): check their extra details
+		// Clinical Specialist doctors (designation "Doctor"): check their extra details
 		clinicalSpecialistUserService.checkNewUsers(newUserData);
 
 		for (M_User1 user : newUserData) {
@@ -1213,6 +1215,7 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 			clinicalSpecialistCampService.unlinkCampsIfRoleChanged(usrRole.getUserID(), roleBeforeEdit,
 					usrRole.getRoleID(), by);
 			clinicalSpecialistCampService.saveCamps(usrRole, by);
+			clinicalSpecialistCampService.markDoctor(usrRole);
 		} else {
 			clinicalSpecialistCampService.unlinkCampsOfRemovedRole(usrRole, by);
 		}
@@ -1438,14 +1441,13 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 		user.setLockedDueToFailedAttempts(Boolean.TRUE.equals(userRecord.getDeleted()) && lockTimestamp != null);
 	}
 
-	/** Clinical Specialist doctor: adds the flag and the doctor's extra details; other users get the flag only. */
+	/** Adds the Clinical Specialist flag for every user; Doctor-designation users also get their extra details. */
 	private void enrichClinicianSpecialistDetails(V_Showuser user, M_User1 userRecord) {
 		if (userRecord == null) {
 			return;
 		}
-		boolean doctor = Boolean.TRUE.equals(userRecord.getIsClinicianSpecialist());
-		user.setIsClinicianSpecialist(doctor);
-		if (!doctor) {
+		user.setIsClinicianSpecialist(Boolean.TRUE.equals(userRecord.getIsClinicianSpecialist()));
+		if (!isDoctorDesignation(user.getDesignationName())) {
 			return;
 		}
 		user.setWhatsAppNo(userRecord.getWhatsAppNo());
@@ -1453,7 +1455,10 @@ public class EmployeeMasterServiceImpl implements EmployeeMasterInter {
 		user.setRegistrationNo(userRecord.getRegistrationNo());
 		user.setPlaceOfWork(userRecord.getPlaceOfWork());
 		user.setSpecialisation(userRecord.getSpecialisation());
-		user.setSpecialistType(userRecord.getSpecialistType());
+	}
+
+	private boolean isDoctorDesignation(String designationName) {
+		return designationName != null && "doctor".equalsIgnoreCase(designationName.trim());
 	}
 
 	@Override

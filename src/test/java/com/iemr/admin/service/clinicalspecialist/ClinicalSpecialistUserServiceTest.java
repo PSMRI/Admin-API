@@ -33,6 +33,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -54,31 +55,40 @@ class ClinicalSpecialistUserServiceTest {
 	@InjectMocks
 	private ClinicalSpecialistUserService service;
 
+	private static final int DOCTOR = 5;
+	private static final int NURSE = 7;
+
+	@BeforeEach
+	void designations() {
+		when(doctorRepo.countDoctorDesignation(DOCTOR)).thenReturn(1L);
+	}
+
 	private static M_User1 doctor(String userName, String phone, String email) {
 		M_User1 user = new M_User1();
 		user.setUserName(userName);
-		user.setIsClinicianSpecialist(true);
+		user.setDesignationID(DOCTOR);
 		user.setFirstName(" Anil ");
 		user.setContactNo(phone);
 		user.setEmailID(email);
 		user.setWhatsAppNo(" 9437012345 ");
 		user.setPlace("Raipur");
 		user.setRegistrationNo("NMC-1");
-		user.setSpecialistType("CHEST_PHYSICIAN");
+		user.setSpecialisation(" Chest Physician ");
 		return user;
 	}
 
 	@Test
 	void otherUsersAreSavedWithoutDoctorDetails() {
 		M_User1 nurse = new M_User1();
+		nurse.setDesignationID(NURSE);
 		nurse.setWhatsAppNo("9437012345");
-		nurse.setSpecialistType("RADIOLOGIST");
+		nurse.setSpecialisation("Radiology");
 
 		service.checkNewUsers(List.of(nurse));
 
-		assertFalse(nurse.getIsClinicianSpecialist());
+		assertNull(nurse.getIsClinicianSpecialist());
 		assertNull(nurse.getWhatsAppNo());
-		assertNull(nurse.getSpecialistType());
+		assertNull(nurse.getSpecialisation());
 		verify(doctorRepo, never()).countDoctorsWithPhone(any(), any());
 	}
 
@@ -88,18 +98,30 @@ class ClinicalSpecialistUserServiceTest {
 
 		service.checkNewUsers(List.of(user));
 
+		assertNull(user.getIsClinicianSpecialist());
 		assertEquals("Anil", user.getFirstName());
 		assertEquals("9437012345", user.getContactNo());
 		assertEquals("9437012345", user.getWhatsAppNo());
+		assertEquals("Chest Physician", user.getSpecialisation());
 		verify(doctorRepo).countDoctorsWithPhone("9437012345", null);
 		verify(doctorRepo).countDoctorsWithEmail("anil@example.com", null);
+	}
+
+	@Test
+	void doctorWithoutWhatsAppNumberIsAccepted() {
+		M_User1 user = doctor("dr.anilrao", "9437012345", "anil@example.com");
+		user.setWhatsAppNo(" ");
+
+		service.checkNewUsers(List.of(user));
+
+		assertNull(user.getWhatsAppNo());
 	}
 
 	@Test
 	void badDetailsAreAllListed() {
 		M_User1 user = doctor("dr.anilrao", "12345", "not-an-email");
 		user.setPlace(" ");
-		user.setSpecialistType("SURGEON");
+		user.setSpecialisation(null);
 
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
 				() -> service.checkNewUsers(List.of(user)));
@@ -107,7 +129,7 @@ class ClinicalSpecialistUserServiceTest {
 		assertTrue(e.getMessage().contains("Phone number must be a 10-digit Indian mobile number"));
 		assertTrue(e.getMessage().contains("Email ID is not valid"));
 		assertFalse(e.getMessage().contains("Place"));
-		assertTrue(e.getMessage().contains("Specialist type must be one of"));
+		assertFalse(e.getMessage().contains("Specialis"));
 	}
 
 	@Test
@@ -137,14 +159,14 @@ class ClinicalSpecialistUserServiceTest {
 		M_User1 saved = new M_User1();
 		saved.setUserID(2526);
 		M_User1 request = doctor("dr.anilrao", "9437099999", "anil.new@example.com");
-		request.setSpecialistType("RADIOLOGIST");
+		request.setSpecialisation("Radiology");
 
 		service.applyEdit(request, saved);
 
 		verify(doctorRepo).countDoctorsWithPhone("9437099999", 2526);
 		verify(doctorRepo).countDoctorsWithEmail("anil.new@example.com", 2526);
-		assertTrue(saved.getIsClinicianSpecialist());
-		assertEquals("RADIOLOGIST", saved.getSpecialistType());
+		assertNull(saved.getIsClinicianSpecialist());
+		assertEquals("Radiology", saved.getSpecialisation());
 		assertEquals("9437012345", saved.getWhatsAppNo());
 		assertEquals("NMC-1", saved.getRegistrationNo());
 	}
@@ -158,9 +180,10 @@ class ClinicalSpecialistUserServiceTest {
 		return saved;
 	}
 
-	/** An edit request from a screen that does not send isClinicianSpecialist or the doctor fields. */
-	private static M_User1 editWithoutDoctorFields(String phone, String email) {
+	/** An edit request from a screen that sends the designation but not the doctor fields. */
+	private static M_User1 editWithoutDoctorFields(Integer designationID, String phone, String email) {
 		M_User1 request = new M_User1();
+		request.setDesignationID(designationID);
 		request.setFirstName("Anil Kumar");
 		request.setContactNo(phone);
 		request.setEmailID(email);
@@ -168,31 +191,30 @@ class ClinicalSpecialistUserServiceTest {
 	}
 
 	@Test
-	void editOfSavedDoctorWithoutFlagIsStillChecked() {
+	void editOfDoctorWithoutDoctorFieldsIsStillChecked() {
 		when(doctorRepo.countDoctorsWithPhone("9437022222", 2526)).thenReturn(1L);
 		M_User1 saved = savedDoctor();
 
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-				() -> service.applyEdit(editWithoutDoctorFields("9437022222", ""), saved));
+				() -> service.applyEdit(editWithoutDoctorFields(DOCTOR, "9437022222", ""), saved));
 
 		assertTrue(e.getMessage().contains("Email ID is required"));
 		assertTrue(e.getMessage().contains("Phone number is already registered to another doctor"));
 	}
 
 	@Test
-	void editOfSavedDoctorWithoutFlagKeepsDoctorDetails() {
+	void editOfDoctorWithoutDoctorFieldsKeepsDoctorDetails() {
 		M_User1 saved = savedDoctor();
 
-		service.applyEdit(editWithoutDoctorFields("9437012345", "anil@example.com"), saved);
+		service.applyEdit(editWithoutDoctorFields(DOCTOR, "9437012345", "anil@example.com"), saved);
 
 		verify(doctorRepo).countDoctorsWithPhone("9437012345", 2526);
-		assertTrue(saved.getIsClinicianSpecialist());
+		assertNull(saved.getIsClinicianSpecialist());
 		assertEquals("9437012345", saved.getWhatsAppNo());
 		assertEquals("Raipur", saved.getPlace());
 		assertEquals("NMC-1", saved.getRegistrationNo());
 		assertEquals("AIIMS Raipur", saved.getPlaceOfWork());
 		assertEquals("Pulmonology", saved.getSpecialisation());
-		assertEquals("CHEST_PHYSICIAN", saved.getSpecialistType());
 	}
 
 	@Test
@@ -200,10 +222,23 @@ class ClinicalSpecialistUserServiceTest {
 		M_User1 saved = new M_User1();
 		saved.setUserID(100);
 
-		service.applyEdit(editWithoutDoctorFields("12345", ""), saved);
+		service.applyEdit(editWithoutDoctorFields(NURSE, "12345", ""), saved);
 
 		verify(doctorRepo, never()).countDoctorsWithPhone(any(), any());
 		assertNull(saved.getIsClinicianSpecialist());
-		assertNull(saved.getSpecialistType());
+		assertNull(saved.getSpecialisation());
+	}
+
+	@Test
+	void doctorWhoseDesignationChangesLosesDoctorDetails() {
+		M_User1 saved = savedDoctor();
+		saved.setIsClinicianSpecialist(true);
+
+		service.applyEdit(editWithoutDoctorFields(NURSE, "12345", ""), saved);
+
+		verify(doctorRepo, never()).countDoctorsWithPhone(any(), any());
+		assertTrue(saved.getIsClinicianSpecialist());
+		assertNull(saved.getWhatsAppNo());
+		assertNull(saved.getSpecialisation());
 	}
 }

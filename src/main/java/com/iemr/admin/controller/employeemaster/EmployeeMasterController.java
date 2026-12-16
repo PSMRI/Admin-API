@@ -1447,7 +1447,7 @@ public class EmployeeMasterController {
 			M_User1 employeeMaster = InputMapper.gson().fromJson(editUserDetails, M_User1.class);
 			M_UserDemographics demographics = InputMapper.gson().fromJson(editUserDetails, M_UserDemographics.class);
 			M_User1 getIdforedit = employeeMasterInter.editData(employeeMaster.getUserID());
-			// Clinical Specialist doctor (isClinicianSpecialist = true): check and copy the extra details
+			// Clinical Specialist doctor (designation "Doctor"): check and copy the extra details
 			clinicalSpecialistUserService.applyEdit(employeeMaster, getIdforedit);
 
 			getIdforedit.setTitleID(employeeMaster.getTitleID());
