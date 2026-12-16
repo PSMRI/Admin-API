@@ -320,6 +320,12 @@ public class StockMovementController {
 		return run(request, body, false, openingBalances::update);
 	}
 
+	@Operation(summary = "S5.2 Correct (serial, warranty) or remove an asset unit entered as opening balance, with a reason (audited)")
+	@PostMapping(value = "/openingBalance/updateAsset", headers = "Authorization", produces = "application/json")
+	public String updateOpeningBalanceAsset(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, openingBalances::updateAsset);
+	}
+
 	@Operation(summary = "S5.2 Opening balance lines of a store (own location and below)")
 	@PostMapping(value = "/openingBalance/list", headers = "Authorization", produces = "application/json")
 	public String listOpeningBalance(@RequestBody(required = false) String body, HttpServletRequest request) {

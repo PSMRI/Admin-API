@@ -16,3 +16,13 @@ CREATE TABLE IF NOT EXISTS t_stock_opening_balance (
     LastModDate       DATETIME       NULL,
     KEY IX_OpeningBalance_Store_Item (FacilityID, ItemID, BatchNo)
 );
+
+-- STOP-681: assets in the opening balance. Old assets have no supplier / invoice: the supplier is
+-- optional for them and the opening number stands in for the invoice number.
+ALTER TABLE t_asset_entry MODIFY COLUMN SupplierID INT NULL;
+SET @col_exists := (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+                    AND TABLE_NAME = 't_asset_entry' AND COLUMN_NAME = 'EntrySource');
+SET @ddl := IF(@col_exists = 0,
+    'ALTER TABLE t_asset_entry ADD COLUMN EntrySource VARCHAR(20) NOT NULL DEFAULT ''INVOICE'' COMMENT ''INVOICE | OPENING_BALANCE''',
+    'SELECT ''t_asset_entry.EntrySource already exists''');
+PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
