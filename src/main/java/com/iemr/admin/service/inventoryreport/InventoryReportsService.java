@@ -789,7 +789,7 @@ public class InventoryReportsService {
 				+ "rf.FacilityName, TRIM(i.ItemName), d.BatchNo, d.ShortQty, d.DamagedQty, d.Reason, d.Remarks, d.Status, "
 				+ "d.ClosedBy, d.ClosedDate, "
 				+ (closures ? "COALESCE(d.ClosedQty, 0), (SELECT GROUP_CONCAT(CONCAT(c.ClosureType, ' ', c.Quantity, "
-						+ "COALESCE(CONCAT(', ', cm.MovementNumber), '')) ORDER BY c.ClosureID SEPARATOR '; ') "
+						+ "COALESCE(CONCAT(', ', cm.MovementNumber), '')) ORDER BY c.ClosureID SEPARATOR ' | ') "
 						+ "FROM t_stock_discrepancy_closure c LEFT JOIN t_inventory_movement cm ON cm.MovementID = c.MovementID "
 						+ "WHERE c.DiscrepancyID = d.DiscrepancyID) " : "0, NULL ")
 				+ "FROM t_stock_discrepancy d "
