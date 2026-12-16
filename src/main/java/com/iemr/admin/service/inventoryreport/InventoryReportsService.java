@@ -63,7 +63,7 @@ import jakarta.persistence.Query;
 @Service
 public class InventoryReportsService {
 
-	public static final List<String> REPORTS = List.of("openingClosing", "consumption", "forecast", "threshold",
+	public static final List<String> REPORTS = List.of("openingClosing", "dailyOpeningClosing", "consumption", "forecast", "threshold",
 			"nearExpiry", "transferRegister", "pendingReceipts", "discrepancy", "localPurchase", "stockLedger",
 			"assetRegister", "warrantyExpiry", "userList", "bulkUploadLog");
 
@@ -89,6 +89,9 @@ public class InventoryReportsService {
 		switch (report) {
 		case "openingClosing":
 			t = openingClosing(ctx, f);
+			break;
+		case "dailyOpeningClosing":
+			t = dailyOpeningClosing(ctx, f);
 			break;
 		case "consumption":
 			t = consumption(ctx, f);
@@ -247,7 +250,8 @@ public class InventoryReportsService {
 		ReportTable t = new ReportTable("openingClosing", "Monthly Opening & Closing Balance");
 		t.filters.put("month", ym.toString());
 		storeCols(t).col("itemCode", "Item Code", 10).col("itemName", "Item", 22).col("itemClass", "Class", 10)
-				.col("opening", "Opening", 8).col("received", "Received", 8).col("localPurchase", "Local Purchase", 8)
+				.col("opening", "Opening", 8).col("openingBalance", "Opening Balance Entry", 8)
+				.col("received", "Received", 8).col("localPurchase", "Local Purchase", 8)
 				.col("transferredOut", "Transferred Out", 8).col("issuedToCamps", "Issued to Camps", 8)
 				.col("damagedExpired", "Damaged / Expired", 8).col("closing", "Closing", 8);
 		Map<Integer, Store> stores = scope(ctx, f);
@@ -265,7 +269,9 @@ public class InventoryReportsService {
 				+ String.format(out, "TRANSFER_OUT") + " - " + String.format(in, "TRANSFER_CANCEL") + ", "
 				+ String.format(out, "CAMP_ISSUE") + " - " + String.format(in, "CAMP_RETURN") + ", "
 				+ String.format(out, "ADJUSTMENT") + " - " + String.format(in, "ADJUSTMENT_REVERSAL") + ", "
-				+ "SUM(CASE WHEN l.CreatedDate >= :s THEN l.InQty - l.OutQty ELSE 0 END) "
+				+ "SUM(CASE WHEN l.CreatedDate >= :s THEN l.InQty - l.OutQty ELSE 0 END), "
+				+ "SUM(CASE WHEN l.CreatedDate >= :s AND l.MovementType IN (" + OPENING_TYPES + ") THEN l.InQty - l.OutQty "
+				+ "ELSE 0 END) "
 				+ "FROM t_stock_ledger l JOIN m_item i ON i.ItemID = l.ItemID "
 				+ "WHERE l.FacilityID IN (:stores) AND l.CreatedDate < :e" + itemClassSql(f, "i")
 				+ " GROUP BY l.FacilityID, l.ItemID, i.ItemCode, i.ItemName, i.IsMedical")
@@ -280,6 +286,7 @@ public class InventoryReportsService {
 			m.put("itemClass", cls(l[4]));
 			int opening = toIntOrZero(l[5]);
 			m.put("opening", opening);
+			m.put("openingBalance", toIntOrZero(l[12]));
 			m.put("received", toIntOrZero(l[6]));
 			m.put("localPurchase", toIntOrZero(l[7]));
 			m.put("transferredOut", toIntOrZero(l[8]));
@@ -289,6 +296,107 @@ public class InventoryReportsService {
 			t.rows.add(m);
 		}
 		sortRows(t, "store", "itemName");
+		return t;
+	}
+
+	/** STOP-681: stock entered as opening balance at go-live, and its corrections. */
+	private static final String OPENING_TYPES = "'OPENING_BALANCE','OPENING_ADJUST'";
+
+	/** Days the daily report covers at most. */
+	private static final int DAILY_MAX_DAYS = 31;
+
+	/**
+	 * STOP-681 (Jira answer "every day we have to show opening and closing balance, every level"):
+	 * per day, store and item, the opening balance of the day (closing of the day before), the stock
+	 * entered as opening balance, the rest of the stock in and out, and the closing balance, from the
+	 * stock ledger. fromDate / toDate (default today), at most 31 days.
+	 */
+	ReportTable dailyOpeningClosing(StockContext ctx, Map<String, String> f) {
+		Date from = dateParam(f, "fromDate");
+		Date to = dateParam(f, "toDate");
+		LocalDate first = from == null ? (to == null ? LocalDate.now() : to.toLocalDate()) : from.toLocalDate();
+		LocalDate last = to == null ? first : to.toLocalDate();
+		if (last.isBefore(first)) {
+			throw StockException.invalid("toDate cannot be before fromDate");
+		}
+		if (java.time.temporal.ChronoUnit.DAYS.between(first, last) >= DAILY_MAX_DAYS) {
+			throw StockException.invalid("The daily report covers at most " + DAILY_MAX_DAYS + " days");
+		}
+		ReportTable t = new ReportTable("dailyOpeningClosing", "Daily Opening & Closing Balance");
+		t.filters.put("fromDate", Date.valueOf(first));
+		t.filters.put("toDate", Date.valueOf(last));
+		t.col("date", "Date", 10);
+		storeCols(t).col("itemCode", "Item Code", 10).col("itemName", "Item", 22).col("itemClass", "Class", 10)
+				.col("opening", "Opening", 8).col("openingBalance", "Opening Balance Entry", 8)
+				.col("stockIn", "Stock In", 8).col("stockOut", "Stock Out", 8).col("closing", "Closing", 8);
+		Map<Integer, Store> stores = scope(ctx, f);
+		if (stores.isEmpty()) {
+			return t;
+		}
+		Date s = Date.valueOf(first);
+		Date e = Date.valueOf(last.plusDays(1));
+		Map<String, Object[]> items = new LinkedHashMap<>();
+		Map<String, Integer> balance = new HashMap<>();
+		Query o = em.createNativeQuery("SELECT l.FacilityID, l.ItemID, TRIM(i.ItemCode), TRIM(i.ItemName), i.IsMedical, "
+				+ "SUM(l.InQty) - SUM(l.OutQty) FROM t_stock_ledger l JOIN m_item i ON i.ItemID = l.ItemID "
+				+ "WHERE l.FacilityID IN (:stores) AND l.CreatedDate < :s" + itemClassSql(f, "i")
+				+ " GROUP BY l.FacilityID, l.ItemID, i.ItemCode, i.ItemName, i.IsMedical")
+				.setParameter("stores", stores.keySet()).setParameter("s", s);
+		for (Object r : o.getResultList()) {
+			Object[] l = (Object[]) r;
+			String key = toInt(l[0]) + "|" + toInt(l[1]);
+			items.put(key, l);
+			balance.put(key, toIntOrZero(l[5]));
+		}
+		Map<String, int[]> moves = new HashMap<>();
+		Query q = em.createNativeQuery("SELECT l.FacilityID, l.ItemID, TRIM(i.ItemCode), TRIM(i.ItemName), i.IsMedical, "
+				+ "DATE(l.CreatedDate), "
+				+ "SUM(CASE WHEN l.MovementType IN (" + OPENING_TYPES + ") THEN l.InQty - l.OutQty ELSE 0 END), "
+				+ "SUM(CASE WHEN l.MovementType IN (" + OPENING_TYPES + ") THEN 0 ELSE l.InQty END), "
+				+ "SUM(CASE WHEN l.MovementType IN (" + OPENING_TYPES + ") THEN 0 ELSE l.OutQty END) "
+				+ "FROM t_stock_ledger l JOIN m_item i ON i.ItemID = l.ItemID "
+				+ "WHERE l.FacilityID IN (:stores) AND l.CreatedDate >= :s AND l.CreatedDate < :e" + itemClassSql(f, "i")
+				+ " GROUP BY l.FacilityID, l.ItemID, i.ItemCode, i.ItemName, i.IsMedical, DATE(l.CreatedDate)")
+				.setParameter("stores", stores.keySet()).setParameter("s", s).setParameter("e", e);
+		for (Object r : q.getResultList()) {
+			Object[] l = (Object[]) r;
+			String key = toInt(l[0]) + "|" + toInt(l[1]);
+			items.putIfAbsent(key, l);
+			moves.put(key + "|" + StockSupport.dateStr(l[5]), new int[] { toIntOrZero(l[6]), toIntOrZero(l[7]),
+					toIntOrZero(l[8]) });
+		}
+		List<Map<String, Object>> rows = new ArrayList<>();
+		for (LocalDate d = first; !d.isAfter(last) && rows.size() < MAX_ROWS; d = d.plusDays(1)) {
+			String day = d.toString();
+			for (Map.Entry<String, Object[]> it : items.entrySet()) {
+				String key = it.getKey();
+				Object[] l = it.getValue();
+				int opening = balance.getOrDefault(key, 0);
+				int[] mv = moves.getOrDefault(key + "|" + day, new int[3]);
+				int closing = opening + mv[0] + mv[1] - mv[2];
+				balance.put(key, closing);
+				if (opening == 0 && mv[0] == 0 && mv[1] == 0 && mv[2] == 0) {
+					continue;
+				}
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("date", day);
+				putStore(m, stores.get(toInt(l[0])));
+				m.put("itemID", toInt(l[1]));
+				m.put("itemCode", l[2]);
+				m.put("itemName", l[3]);
+				m.put("itemClass", cls(l[4]));
+				m.put("opening", opening);
+				m.put("openingBalance", mv[0]);
+				m.put("stockIn", mv[1]);
+				m.put("stockOut", mv[2]);
+				m.put("closing", closing);
+				rows.add(m);
+			}
+		}
+		rows.sort(java.util.Comparator.comparing((Map<String, Object> m) -> String.valueOf(m.get("date")))
+				.thenComparing(m -> String.valueOf(m.get("store")))
+				.thenComparing(m -> String.valueOf(m.get("itemName"))));
+		t.rows.addAll(rows);
 		return t;
 	}
 
