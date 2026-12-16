@@ -48,13 +48,48 @@ import com.iemr.admin.data.nikshayidgenerate.NikshayLinkStatus;
 /**
  * Reads the people a NAAT-mapped village still has to enrol. Plain SQL through JdbcTemplate
  * (as in NikshayExportRepository) because the query joins db_identity and db_iemr on the same
- * MySQL server. The pick is several short queries: NAAT villages, a page of households, the
- * member ids, then people in that village with no household, then who among those ids can be
- * enrolled. Positive or negative is a separate
+ * MySQL server. The pick is several short queries: NAAT villages, a page of people whose
+ * permanent address village is one of them, then who among those ids can be enrolled.
+ * Positive or negative is a separate
  * read of those households only. One join across every beneficiary is not used.
  */
 @Repository
 public class NikshayIdGenerateRepository {
+
+	// The primary key of the row a mapping column points at. Rows synced from the app are
+	// referenced by VanSerialNo and VanID; the primary key with the same number is usually
+	// another person's row. Rows created on the server are referenced by primary key: that row
+	// is used only when there is no VanSerialNo match and the same user created it and the
+	// mapping, so a number that merely collides (seen live) is not taken.
+	private static final String DETAILS_ID_OF_M = "COALESCE("
+			+ "(SELECT MAX(x.BeneficiaryDetailsId) FROM db_identity.i_beneficiarydetails x "
+			+ "  WHERE x.VanSerialNo = m.BenDetailsId AND x.VanID = m.VanID), "
+			+ "(SELECT y.BeneficiaryDetailsId FROM db_identity.i_beneficiarydetails y "
+			+ "  WHERE y.BeneficiaryDetailsId = m.BenDetailsId AND y.CreatedBy = m.CreatedBy))";
+
+	private static final String ADDRESS_ID_OF_M = "COALESCE("
+			+ "(SELECT MAX(x.BenAddressID) FROM db_identity.i_beneficiaryaddress x "
+			+ "  WHERE x.VanSerialNo = m.BenAddressID AND x.VanID = m.VanID), "
+			+ "(SELECT y.BenAddressID FROM db_identity.i_beneficiaryaddress y "
+			+ "  WHERE y.BenAddressID = m.BenAddressID AND y.CreatedBy = m.CreatedBy))";
+
+	private static final String CONTACTS_ID_OF_M = "COALESCE("
+			+ "(SELECT MAX(x.BenContactsID) FROM db_identity.i_beneficiarycontacts x "
+			+ "  WHERE x.VanSerialNo = m.BenContactsId AND x.VanID = m.VanID), "
+			+ "(SELECT y.BenContactsID FROM db_identity.i_beneficiarycontacts y "
+			+ "  WHERE y.BenContactsID = m.BenContactsId AND y.CreatedBy = m.CreatedBy))";
+
+	private static final String DETAILS_ID_OF_MAP = "COALESCE("
+			+ "(SELECT MAX(x.BeneficiaryDetailsId) FROM db_identity.i_beneficiarydetails x "
+			+ "  WHERE x.VanSerialNo = map.BenDetailsId AND x.VanID = map.VanID), "
+			+ "(SELECT y.BeneficiaryDetailsId FROM db_identity.i_beneficiarydetails y "
+			+ "  WHERE y.BeneficiaryDetailsId = map.BenDetailsId AND y.CreatedBy = map.CreatedBy))";
+
+	private static final String CONTACTS_ID_OF_MAP = "COALESCE("
+			+ "(SELECT MAX(x.BenContactsID) FROM db_identity.i_beneficiarycontacts x "
+			+ "  WHERE x.VanSerialNo = map.BenContactsId AND x.VanID = map.VanID), "
+			+ "(SELECT y.BenContactsID FROM db_identity.i_beneficiarycontacts y "
+			+ "  WHERE y.BenContactsID = map.BenContactsId AND y.CreatedBy = map.CreatedBy))";
 
 	// Columns of the eligibility query (Q1 of NIKSHAY_ENROLLMENT.sql), shared with the
 	// all-negative household query and the contacts-by-id query
@@ -105,7 +140,7 @@ public class NikshayIdGenerateRepository {
 			+ "  END AS HIVStatus, "
 			// The master's ID columns are AMRIT's own numbers; Ni-kshay's IDs are in NikshayCode.
 			// The village has no code: its Ni-kshay ID is looked up by name on the portal
-			+ "  COALESCE(hh.villageid, ad.CurrVillageId) AS ResidenceHierarchyId, "
+			+ "  ad.PermVillageId AS ResidenceHierarchyId, "
 			+ "  nv.NikshayVillageID  AS nikshay_village_id, "
 			+ "  nv.VillageName       AS nikshay_village_name, "
 			+ "  CAST(NULLIF(TRIM(ns.NikshayCode), '') AS UNSIGNED) AS nikshay_state_id, "
@@ -141,11 +176,11 @@ public class NikshayIdGenerateRepository {
 	// Contacts lookup by BenRegId. Starts at the beneficiary; the caller already chose the ids.
 	private static final String BENEFICIARY_FROM_BY_ID_SQL = "FROM db_identity.i_beneficiarymapping m "
 			+ "INNER JOIN db_identity.i_beneficiarydetails d "
-			+ "  ON d.BeneficiaryDetailsId = m.BenDetailsId AND d.Deleted = 0 "
+			+ "  ON d.BeneficiaryDetailsId = " + DETAILS_ID_OF_M + " AND d.Deleted = 0 "
 			+ "INNER JOIN db_identity.i_beneficiaryaddress ad "
-			+ "  ON ad.BenAddressID = m.BenAddressID AND ad.Deleted = 0 "
+			+ "  ON ad.BenAddressID = " + ADDRESS_ID_OF_M + " AND ad.Deleted = 0 "
 			+ "LEFT JOIN db_identity.i_beneficiarycontacts c "
-			+ "  ON c.BenContactsID = m.BenContactsId "
+			+ "  ON c.BenContactsID = " + CONTACTS_ID_OF_M + " "
 			+ CLINICAL_JOINS_SQL
 			+ "LEFT JOIN db_identity.i_beneficiarydetails_rmnch rm "
 			+ "  ON rm.beneficiaryDetails_RmnchId = ( "
@@ -163,7 +198,7 @@ public class NikshayIdGenerateRepository {
 			+ "      AND (h2.Deleted = 0 OR h2.Deleted IS NULL) "
 			+ "  ) "
 			+ "LEFT JOIN db_iemr.m_nikshay_village nv "
-			+ "  ON nv.NikshayVillageID = COALESCE(hh.villageid, ad.CurrVillageId) "
+			+ "  ON nv.NikshayVillageID = ad.PermVillageId "
 			+ " AND (nv.Deleted = 0 OR nv.Deleted IS NULL) "
 			+ HIERARCHY_JOINS_SQL;
 
@@ -184,50 +219,32 @@ public class NikshayIdGenerateRepository {
 			+ " AND NULLIF(TRIM(dev.password), '') IS NOT NULL "
 			+ "ORDER BY map.village_id DESC";
 
-	// Step 2. Latest household row in the given villages, one page, newest houseoldId first.
-	// householdIdBefore is exclusive so the next page continues without repeating a household.
-	private static final String LATEST_HOUSEHOLD_IDS_SQL = "SELECT h.houseoldId AS houseold_id "
-			+ "FROM db_identity.i_householddetails h "
-			+ "WHERE h.villageid IN (:villageIds) "
-			+ " AND (h.Deleted = 0 OR h.Deleted IS NULL) "
-			+ " AND h.houseoldId < :householdIdBefore "
-			+ " AND h.houseHoldDetailsId = ( "
-			+ "   SELECT MAX(h2.houseHoldDetailsId) FROM db_identity.i_householddetails h2 "
-			+ "   WHERE h2.houseoldId = h.houseoldId "
-			+ "     AND (h2.Deleted = 0 OR h2.Deleted IS NULL) "
-			+ " ) "
-			+ "ORDER BY h.houseoldId DESC "
-			+ "LIMIT ";
-
-	// Step 3. Latest household-member row for each person in these households.
-	private static final String LATEST_MEMBER_IDS_SQL = "SELECT DISTINCT rm.BeneficiaryRegID AS beneficiary_id "
-			+ "FROM db_identity.i_beneficiarydetails_rmnch rm "
-			+ "WHERE rm.houseoldId IN (:householdIds) "
-			+ " AND rm.BeneficiaryRegID IS NOT NULL "
-			+ " AND (rm.Deleted = 0 OR rm.Deleted IS NULL) "
-			+ " AND rm.beneficiaryDetails_RmnchId = ( "
-			+ "   SELECT MAX(r2.beneficiaryDetails_RmnchId) "
-			+ "   FROM db_identity.i_beneficiarydetails_rmnch r2 "
-			+ "   WHERE r2.BeneficiaryRegID = rm.BeneficiaryRegID "
-			+ "     AND r2.houseoldId IS NOT NULL "
-			+ "     AND (r2.Deleted = 0 OR r2.Deleted IS NULL) "
-			+ " ) "
-			+ "ORDER BY rm.BeneficiaryRegID DESC";
-
-	// People in these villages who have no household row. Their village is the current address
-	// village, the same Ni-kshay village id a household stores. benRegIdBefore is exclusive.
-	private static final String INDIVIDUALS_WITHOUT_HOUSEHOLD_SQL = "SELECT DISTINCT m.BenRegId AS beneficiary_id "
-			+ "FROM db_identity.i_beneficiarymapping m "
-			+ "INNER JOIN db_identity.i_beneficiaryaddress ad "
-			+ "  ON ad.BenAddressID = m.BenAddressID AND ad.Deleted = 0 "
-			+ "WHERE m.Deleted = 0 "
-			+ "  AND ad.CurrVillageId IN (:villageIds) "
+	// Step 2. People whose permanent address village is one of these Ni-kshay villages, one page,
+	// highest BenRegId first. benRegIdBefore is exclusive so the next page continues.
+	// i_beneficiaryaddress.PermVillageId holds the Ni-kshay village id; the household villageid
+	// does not, and can point at another village.
+	// Two index lookups (see DETAILS_ID_OF_M): mappings pointing at the address by VanSerialNo and VanID,
+	// and mappings by the same user pointing at it by primary key, with no VanSerialNo match.
+	private static final String VILLAGE_PEOPLE_IDS_SQL = "SELECT p.beneficiary_id FROM ( "
+			+ "SELECT m.BenRegId AS beneficiary_id "
+			+ "FROM db_identity.i_beneficiaryaddress ad "
+			+ "INNER JOIN db_identity.i_beneficiarymapping m "
+			+ "  ON m.BenAddressID = ad.VanSerialNo AND m.VanID = ad.VanID "
+			+ "WHERE m.Deleted = 0 AND ad.Deleted = 0 "
+			+ "  AND ad.PermVillageId IN (:villageIds) "
 			+ "  AND m.BenRegId < :benRegIdBefore "
-			+ "  AND NOT EXISTS (SELECT 1 FROM db_identity.i_beneficiarydetails_rmnch rm "
-			+ "    WHERE rm.BeneficiaryRegID = m.BenRegId "
-			+ "      AND rm.houseoldId IS NOT NULL "
-			+ "      AND (rm.Deleted = 0 OR rm.Deleted IS NULL)) "
-			+ "ORDER BY m.BenRegId DESC "
+			+ "UNION "
+			+ "SELECT m.BenRegId "
+			+ "FROM db_identity.i_beneficiaryaddress ad "
+			+ "INNER JOIN db_identity.i_beneficiarymapping m "
+			+ "  ON m.BenAddressID = ad.BenAddressID AND m.CreatedBy = ad.CreatedBy "
+			+ "WHERE m.Deleted = 0 AND ad.Deleted = 0 "
+			+ "  AND ad.PermVillageId IN (:villageIds) "
+			+ "  AND m.BenRegId < :benRegIdBefore "
+			+ "  AND NOT EXISTS (SELECT 1 FROM db_identity.i_beneficiaryaddress x "
+			+ "    WHERE x.VanSerialNo = m.BenAddressID AND x.VanID = m.VanID) "
+			+ ") p "
+			+ "ORDER BY p.beneficiary_id DESC "
 			+ "LIMIT ";
 
 	private static final int ID_BATCH = 200;
@@ -282,7 +299,7 @@ public class NikshayIdGenerateRepository {
 			+ "'abnormal but tb not presumptive')";
 
 	// Who on this page can be enrolled. The mapping points at one details row and one address
-	// row by id. The household village already chose these people. Alive, and either no
+	// row (see DETAILS_ID_OF_M). The permanent address village already chose these people. Alive, and either no
 	// Ni-kshay id yet or the last enrolment failed. Someone already enrolled, including a
 	// TPT contact, is left out.
 	private static final String ENROL_CANDIDATE_IDS_SQL = "SELECT DISTINCT m.BenRegId AS beneficiary_id "
@@ -290,9 +307,9 @@ public class NikshayIdGenerateRepository {
 			+ "INNER JOIN db_identity.m_beneficiaryregidmapping mm "
 			+ "  ON mm.BenRegId = m.BenRegId AND mm.Deleted = 0 "
 			+ "INNER JOIN db_identity.i_beneficiarydetails d "
-			+ "  ON d.BeneficiaryDetailsId = m.BenDetailsId AND d.Deleted = 0 "
+			+ "  ON d.BeneficiaryDetailsId = " + DETAILS_ID_OF_M + " AND d.Deleted = 0 "
 			+ "INNER JOIN db_identity.i_beneficiaryaddress ad "
-			+ "  ON ad.BenAddressID = m.BenAddressID AND ad.Deleted = 0 "
+			+ "  ON ad.BenAddressID = " + ADDRESS_ID_OF_M + " AND ad.Deleted = 0 "
 			+ "WHERE m.Deleted = 0 "
 			+ "  AND m.BenRegId IN (:benRegIds) "
 			+ "  AND IFNULL(d.is_death, 0) = 0 "
@@ -388,9 +405,9 @@ public class NikshayIdGenerateRepository {
 			+ "LEFT JOIN db_identity.i_beneficiarymapping map "
 			+ "  ON map.BenRegId = rm.BeneficiaryRegID AND map.Deleted = 0 "
 			+ "LEFT JOIN db_identity.i_beneficiarydetails d2 "
-			+ "  ON d2.BeneficiaryDetailsId = map.BenDetailsId AND d2.Deleted = 0 "
+			+ "  ON d2.BeneficiaryDetailsId = " + DETAILS_ID_OF_MAP + " AND d2.Deleted = 0 "
 			+ "LEFT JOIN db_identity.i_beneficiarycontacts c "
-			+ "  ON c.BenContactsID = map.BenContactsId "
+			+ "  ON c.BenContactsID = " + CONTACTS_ID_OF_MAP + " "
 			+ "LEFT JOIN db_iemr.tb_screening scr "
 			+ "  ON scr.id = ( "
 			+ "    SELECT s2.id FROM db_iemr.tb_screening s2 "
@@ -410,11 +427,16 @@ public class NikshayIdGenerateRepository {
 
 	// Q5 of NIKSHAY_ENROLLMENT.sql: write the Ni-kshay ID back to the beneficiary, and to their
 	// tb_suspected / tb_stoptb_diagnostics rows that don't have one yet
+	// Read first, then update by primary key: MySQL rejects an UPDATE whose subquery reads the
+	// same table (error 1093)
+	private static final String BEN_DETAILS_ID_SQL = "SELECT " + DETAILS_ID_OF_M + " AS details_id "
+			+ "FROM db_identity.i_beneficiarymapping m "
+			+ "WHERE m.BenRegId = :benRegId AND m.Deleted = 0 "
+			+ "ORDER BY m.BenMapId DESC LIMIT 1";
+
 	private static final String SAVE_ID_ON_BEN_DETAILS_SQL = "UPDATE db_identity.i_beneficiarydetails "
 			+ "SET nikshayId = :nikshayId, nikshayCreatedByAmrit = :createdByAmrit "
-			+ "WHERE BeneficiaryDetailsId = ( "
-			+ "    SELECT m.BenDetailsId FROM db_identity.i_beneficiarymapping m "
-			+ "    WHERE m.BenRegId = :benRegId AND m.Deleted = 0 LIMIT 1)";
+			+ "WHERE BeneficiaryDetailsId = :detailsId";
 
 	private static final String SAVE_ID_ON_TB_SUSPECTED_SQL = "UPDATE db_iemr.tb_suspected "
 			+ "SET nikshay_id = :nikshayId, nikshay_created_by_amrit = :createdByAmrit "
@@ -462,32 +484,10 @@ public class NikshayIdGenerateRepository {
 	}
 
 	/**
-	 * Step 2. One page of latest household ids in these villages, newest houseoldId first.
+	 * Step 2. One page of people whose permanent address village is one of these villages.
 	 * Pass Long.MAX_VALUE for the first page. The next page uses the last id from this page.
 	 */
-	public List<Long> findLatestHouseholdIds(List<Integer> villageIds, long householdIdBefore, int limit) {
-		if (villageIds.isEmpty() || limit <= 0) {
-			return new ArrayList<>();
-		}
-		int pageSize = Math.min(limit, ID_BATCH);
-		NamedParameterJdbcTemplate namedJdbcTemplate = new NamedParameterJdbcTemplate(dataSource);
-		MapSqlParameterSource params = new MapSqlParameterSource();
-		params.addValue("villageIds", villageIds);
-		params.addValue("householdIdBefore", householdIdBefore);
-		return longIds(namedJdbcTemplate.query(LATEST_HOUSEHOLD_IDS_SQL + pageSize,
-				params, (rs, rowNum) -> (Number) rs.getObject("houseold_id")));
-	}
-
-	/** Step 3. Latest member BenRegId for each person in these households. */
-	public List<Long> findLatestMemberBenRegIds(List<Long> householdIds) {
-		return idsInBatches(LATEST_MEMBER_IDS_SQL, "householdIds", householdIds);
-	}
-
-	/**
-	 * People in these villages with no household. The current address village is their Ni-kshay
-	 * village. Pass Long.MAX_VALUE for the first page. The next page uses the last id from this page.
-	 */
-	public List<Long> findIndividualsWithoutHousehold(List<Integer> villageIds, long benRegIdBefore, int limit) {
+	public List<Long> findVillageBenRegIds(List<Integer> villageIds, long benRegIdBefore, int limit) {
 		if (villageIds.isEmpty() || limit <= 0) {
 			return new ArrayList<>();
 		}
@@ -496,7 +496,7 @@ public class NikshayIdGenerateRepository {
 		MapSqlParameterSource params = new MapSqlParameterSource();
 		params.addValue("villageIds", villageIds);
 		params.addValue("benRegIdBefore", benRegIdBefore);
-		return longIds(namedJdbcTemplate.query(INDIVIDUALS_WITHOUT_HOUSEHOLD_SQL + pageSize,
+		return longIds(namedJdbcTemplate.query(VILLAGE_PEOPLE_IDS_SQL + pageSize,
 				params, (rs, rowNum) -> (Number) rs.getObject("beneficiary_id")));
 	}
 
@@ -678,7 +678,13 @@ public class NikshayIdGenerateRepository {
 		params.addValue("stageFound", result.getStageFound());
 		params.addValue("deviceId", result.getDeviceId());
 		params.addValue("createdBy", "NikshayIdGeneration");
-		int updated = namedJdbcTemplate.update(SAVE_ID_ON_BEN_DETAILS_SQL, params);
+		List<Long> detailsIds = longIds(namedJdbcTemplate.query(BEN_DETAILS_ID_SQL, params,
+				(rs, rowNum) -> (Number) rs.getObject("details_id")));
+		int updated = 0;
+		if (!detailsIds.isEmpty()) {
+			params.addValue("detailsId", detailsIds.get(0));
+			updated = namedJdbcTemplate.update(SAVE_ID_ON_BEN_DETAILS_SQL, params);
+		}
 		namedJdbcTemplate.update(SAVE_ID_ON_TB_SUSPECTED_SQL, params);
 		namedJdbcTemplate.update(SAVE_ID_ON_DIAGNOSTICS_SQL, params);
 		Integer existing = namedJdbcTemplate.queryForObject(EPISODE_EXISTS_SQL, params, Integer.class);

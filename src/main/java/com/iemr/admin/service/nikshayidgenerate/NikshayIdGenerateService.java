@@ -126,7 +126,8 @@ public class NikshayIdGenerateService {
 		enrolPage(classified, run);
 	}
 
-	// NAAT villages, one page of households at a time, until limit new people have been taken.
+	// NAAT villages, one page of people (by permanent address village) at a time, until limit
+	// new people have been taken.
 	// Each page is enrolled before the next page is read. People past the limit stay for the
 	// next run, which starts again at the villages and skips anyone already enrolled.
 	private void walkNaatVillages(NikshayPhaseRun run, int limit) {
@@ -142,42 +143,19 @@ public class NikshayIdGenerateService {
 				}
 				long before = Long.MAX_VALUE;
 				while (ready < cap) {
-					List<Long> households = nikshayIdGenerateRepository.findLatestHouseholdIds(villageBatch, before,
-							200);
+					List<Long> people = nikshayIdGenerateRepository.findVillageBenRegIds(villageBatch, before, 200);
 					pages++;
-					if (households.isEmpty()) {
+					if (people.isEmpty()) {
 						break;
 					}
-					long nextBefore = households.get(households.size() - 1);
+					long nextBefore = people.get(people.size() - 1);
 					if (nextBefore >= before) {
-						logger.warn("Enrolment household page did not move past {}, stopping this village batch",
-								before);
+						logger.warn("Enrolment page did not move past {}, stopping this village batch", before);
 						break;
 					}
 					before = nextBefore;
-					ready += enrolIds(nikshayIdGenerateRepository.findLatestMemberBenRegIds(households), run,
-							cap - ready);
-					if (households.size() < 200) {
-						break;
-					}
-				}
-				long beforePerson = Long.MAX_VALUE;
-				while (ready < cap) {
-					List<Long> individuals = nikshayIdGenerateRepository.findIndividualsWithoutHousehold(
-							villageBatch, beforePerson, 200);
-					pages++;
-					if (individuals.isEmpty()) {
-						break;
-					}
-					long nextPerson = individuals.get(individuals.size() - 1);
-					if (nextPerson >= beforePerson) {
-						logger.warn("Enrolment individual page did not move past {}, stopping this village batch",
-								beforePerson);
-						break;
-					}
-					beforePerson = nextPerson;
-					ready += enrolIds(individuals, run, cap - ready);
-					if (individuals.size() < 200) {
+					ready += enrolIds(people, run, cap - ready);
+					if (people.size() < 200) {
 						break;
 					}
 				}

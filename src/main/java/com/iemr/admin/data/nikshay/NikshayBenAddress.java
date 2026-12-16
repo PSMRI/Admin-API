@@ -42,8 +42,21 @@ public class NikshayBenAddress {
 	@Column(name = "BenAddressID")
 	private Long benAddressID;
 
+	@Column(name = "VanSerialNo")
+	private Long vanSerialNo;
+
+	@Column(name = "VanID")
+	private Integer vanID;
+
+	@Column(name = "CreatedBy")
+	private String createdBy;
+
 	@Column(name = "CurrVillageId")
 	private Integer currVillageId;
+
+	// The Ni-kshay village id (m_nikshay_village.NikshayVillageID)
+	@Column(name = "PermVillageId")
+	private Integer permVillageId;
 
 	@Column(name = "CurrVillage")
 	private String currVillage;

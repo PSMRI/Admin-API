@@ -494,12 +494,12 @@ public class NikshayUploadService {
 	}
 
 	/**
-	 * Null when the result's household village ID is a Ni-kshay village ID. NAAT and X-ray
-	 * both use i_householddetails.villageid, the same village enrolment uses.
+	 * Null when the result's village ID is a Ni-kshay village ID. NAAT and X-ray both use
+	 * i_beneficiaryaddress.PermVillageId, the same village enrolment uses.
 	 */
 	private String villageProblem(NikshayTestResult result) {
 		if (result.getVillageId() == null) {
-			return "The beneficiary has no household village";
+			return "The beneficiary has no permanent address village";
 		}
 		if (result.getNikshayVillageName() == null) {
 			return "Village '" + result.getVillage() + "' (" + result.getVillageId()
