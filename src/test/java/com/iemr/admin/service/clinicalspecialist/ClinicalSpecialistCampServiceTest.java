@@ -115,7 +115,7 @@ class ClinicalSpecialistCampServiceTest {
 		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> campService.checkCamps(row));
 
 		assertEquals("Camps (vanIDs) can only be given for the Clinical Specialist role; "
-				+ "User 99 is not registered as a Clinical Specialist; "
+				+ "User 99 does not have the Doctor designation; "
 				+ "A Clinical Specialist is linked to camps (vanIDs), not to a team (vanID)", e.getMessage());
 		verify(stopTBTeamService, never()).validateTeam(any(), any());
 	}
@@ -200,6 +200,26 @@ class ClinicalSpecialistCampServiceTest {
 		campService.unlinkCampsIfRoleChanged(2526, 5, 6, "HWCTMAdmin");
 
 		verify(campRepo, never()).findByUserIDAndDeletedFalse(any());
+	}
+
+	@Test
+	void doctorWithClinicalSpecialistRoleIsMarked() {
+		campService.markDoctor(roleRow(null));
+
+		verify(campRepo).markClinicianSpecialist(2526);
+	}
+
+	@Test
+	void otherRoleOrNonDoctorIsNotMarked() {
+		M_UserServiceRoleMapping2 otherRole = roleRow(null);
+		otherRole.setRoleID(5);
+		M_UserServiceRoleMapping2 nurse = roleRow(null);
+		nurse.setUserID(99);
+
+		campService.markDoctor(otherRole);
+		campService.markDoctor(nurse);
+
+		verify(campRepo, never()).markClinicianSpecialist(any());
 	}
 
 	@Test

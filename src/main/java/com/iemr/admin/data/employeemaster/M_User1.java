@@ -196,11 +196,6 @@ public class M_User1{
 	   @Expose
 	   @Column(name="Specialisation")
 	   private String specialisation;
-
-	   // MEDICAL_OFFICER, CHEST_PHYSICIAN, RADIOLOGIST or OTHER
-	   @Expose
-	   @Column(name="SpecialistType")
-	   private String specialistType;
 	   
 	   
 	   
@@ -859,14 +854,6 @@ public class M_User1{
 
 	public void setSpecialisation(String specialisation) {
 		this.specialisation = specialisation;
-	}
-
-	public String getSpecialistType() {
-		return specialistType;
-	}
-
-	public void setSpecialistType(String specialistType) {
-		this.specialistType = specialistType;
 	}
 
 	@Transient

@@ -28,19 +28,30 @@ import org.springframework.data.repository.query.Param;
 import com.iemr.admin.data.employeemaster.M_User1;
 
 /**
- * Duplicate checks for Clinical Specialist doctors: m_user rows with IsClinicianSpecialist = 1.
+ * Clinical Specialist doctors: users whose designation is "Doctor" (by name, any case, not deleted; the name is
+ * used because DesignationIDs differ between environments).
  */
 @org.springframework.stereotype.Repository
 public interface ClinicalSpecialistRepo extends Repository<M_User1, Integer> {
 
+	/** Join that keeps only users with the "Doctor" designation. */
+	String DOCTOR_DESIGNATION = " JOIN m_designation d ON d.DesignationID = u.DesignationID"
+			+ " AND LOWER(TRIM(d.DesignationName)) = 'doctor' AND (d.Deleted IS NULL OR d.Deleted = false)";
+
+	/** 1 when this designation is "Doctor", else 0. */
+	@Query(value = "SELECT COUNT(*) FROM m_designation d WHERE d.DesignationID = :designationID"
+			+ " AND LOWER(TRIM(d.DesignationName)) = 'doctor' AND (d.Deleted IS NULL OR d.Deleted = false)",
+			nativeQuery = true)
+	long countDoctorDesignation(@Param("designationID") Integer designationID);
+
 	/** Doctors (active, deactivated or locked), other than excludeUserID (null for none), with this phone. */
-	@Query(value = "SELECT COUNT(*) FROM m_user u WHERE u.IsClinicianSpecialist = true AND u.ContactNo = :contactNo"
+	@Query(value = "SELECT COUNT(*) FROM m_user u" + DOCTOR_DESIGNATION + " WHERE u.ContactNo = :contactNo"
 			+ " AND (:excludeUserID IS NULL OR u.UserID <> :excludeUserID)", nativeQuery = true)
 	long countDoctorsWithPhone(@Param("contactNo") String contactNo, @Param("excludeUserID") Integer excludeUserID);
 
 	/** Doctors (any status), other than excludeUserID (null for none), with this email (case-insensitive). */
-	@Query(value = "SELECT COUNT(*) FROM m_user u WHERE u.IsClinicianSpecialist = true"
-			+ " AND LOWER(u.EmailID) = LOWER(:emailID)"
+	@Query(value = "SELECT COUNT(*) FROM m_user u" + DOCTOR_DESIGNATION
+			+ " WHERE LOWER(u.EmailID) = LOWER(:emailID)"
 			+ " AND (:excludeUserID IS NULL OR u.UserID <> :excludeUserID)", nativeQuery = true)
 	long countDoctorsWithEmail(@Param("emailID") String emailID, @Param("excludeUserID") Integer excludeUserID);
 }

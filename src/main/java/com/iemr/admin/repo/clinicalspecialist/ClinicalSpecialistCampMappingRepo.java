@@ -23,6 +23,7 @@ package com.iemr.admin.repo.clinicalspecialist;
 
 import java.util.List;
 
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
@@ -44,10 +45,20 @@ public interface ClinicalSpecialistCampMappingRepo extends CrudRepository<Clinic
 			nativeQuery = true)
 	long countClinicalSpecialistRole(@Param("roleID") Integer roleID);
 
-	/** 1 when the user was registered as a Clinical Specialist doctor (m_user.IsClinicianSpecialist), else 0. */
-	@Query(value = "SELECT COUNT(*) FROM m_user WHERE UserID = :userID AND IsClinicianSpecialist = true",
-			nativeQuery = true)
+	/**
+	 * 1 when the user's designation is "Doctor" (by name, any case, not deleted; the name is used because
+	 * DesignationIDs differ between environments), else 0.
+	 */
+	@Query(value = "SELECT COUNT(*) FROM m_user u JOIN m_designation d ON d.DesignationID = u.DesignationID"
+			+ " WHERE u.UserID = :userID AND LOWER(TRIM(d.DesignationName)) = 'doctor'"
+			+ " AND (d.Deleted IS NULL OR d.Deleted = false)", nativeQuery = true)
 	long countDoctor(@Param("userID") Integer userID);
+
+	/** Marks the user as a Clinical Specialist doctor (m_user.IsClinicianSpecialist = 1). */
+	@Modifying
+	@Query(value = "UPDATE m_user SET IsClinicianSpecialist = true WHERE UserID = :userID"
+			+ " AND (IsClinicianSpecialist IS NULL OR IsClinicianSpecialist = false)", nativeQuery = true)
+	int markClinicianSpecialist(@Param("userID") Integer userID);
 
 	/** {VanID, VanName} of the camps a doctor is linked to. */
 	@Query(value = "SELECT m.VanID, v.VanName FROM m_clinical_specialist_camp_mapping m"

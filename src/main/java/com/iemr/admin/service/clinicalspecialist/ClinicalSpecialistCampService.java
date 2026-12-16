@@ -57,7 +57,7 @@ public class ClinicalSpecialistCampService {
 
 	/**
 	 * Before a role row is saved: when it carries vanIDs, checks that the role is "Clinical Specialist",
-	 * the user is a registered doctor, the row has no single Stop TB team (vanID), and every camp is an
+	 * the user's designation is "Doctor", the row has no single Stop TB team (vanID), and every camp is an
 	 * active team van in the line's state. Throws IllegalArgumentException; nothing should be saved then.
 	 */
 	public void checkCamps(M_UserServiceRoleMapping2 mapping) {
@@ -69,7 +69,7 @@ public class ClinicalSpecialistCampService {
 			errors.add("Camps (vanIDs) can only be given for the Clinical Specialist role");
 		}
 		if (mapping.getUserID() == null || campRepo.countDoctor(mapping.getUserID()) == 0) {
-			errors.add("User " + mapping.getUserID() + " is not registered as a Clinical Specialist");
+			errors.add("User " + mapping.getUserID() + " does not have the Doctor designation");
 		}
 		if (mapping.getVanID() != null) {
 			errors.add("A Clinical Specialist is linked to camps (vanIDs), not to a team (vanID)");
@@ -117,6 +117,26 @@ public class ClinicalSpecialistCampService {
 			}
 		}
 		logger.info("Clinical Specialist {} camps set to {} by {}", userID, vanIDs, by);
+	}
+
+	/**
+	 * After an active role row is saved: when the role is "Clinical Specialist" and the user's designation is
+	 * "Doctor", the user is marked as a Clinical Specialist (m_user.IsClinicianSpecialist = 1). Other rows
+	 * change nothing.
+	 */
+	@Transactional(rollbackFor = Exception.class)
+	public void markDoctor(M_UserServiceRoleMapping2 mapping) {
+		Integer userID = mapping.getUserID();
+		if (userID == null || mapping.getRoleID() == null
+				|| campRepo.countClinicalSpecialistRole(mapping.getRoleID()) == 0) {
+			return;
+		}
+		if (campRepo.countDoctor(userID) == 0) {
+			return;
+		}
+		if (campRepo.markClinicianSpecialist(userID) > 0) {
+			logger.info("User {} marked as Clinical Specialist", userID);
+		}
 	}
 
 	/** When a "Clinical Specialist" role row is removed, the doctor is unlinked from all camps. */
