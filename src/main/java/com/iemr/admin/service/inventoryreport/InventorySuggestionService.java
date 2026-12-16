@@ -65,8 +65,9 @@ import jakarta.persistence.Query;
  * here; the UI opens Raise Indent / Stock Transfer prefilled and the admin submits as today.
  * <ul>
  * <li>daysOfStock: items that will run out, days left and quantity to order;</li>
- * <li>rebalance: expiring batches matched with a store that will use them in time;</li>
- * <li>myTasks: what the admin should act on today;</li>
+ * <li>rebalance: open indent lines a soon-expiring batch of the approver's store can fill (v1.1);</li>
+ * <li>expiringStock: batches expiring soon, whether or not an indent asks for them (v1.1);</li>
+ * <li>myTasks: what the admin should act on today (type codes, no text);</li>
  * <li>summary: the three header numbers.</li>
  * </ul>
  * Scope: the admin's location and below (Block: own store, District: district and its blocks,
@@ -102,10 +103,9 @@ public class InventorySuggestionService {
 		int criticalDays = 3;
 		int warningDays = 7;
 		int expiryWithinDays = 90;
-		int transitDays = 7;
 		int minTransferQty = 10;
-		int rebalanceTargetDays = 30;
 		int oldTaskDays = 3;
+		int expiringSoonDays = 30;
 		int draftIndentDays = 2;
 	}
 
@@ -117,10 +117,9 @@ public class InventorySuggestionService {
 		s.criticalDays = setting(serviceId, "criticalDays", s.criticalDays);
 		s.warningDays = setting(serviceId, "warningDays", s.warningDays);
 		s.expiryWithinDays = setting(serviceId, "expiryWithinDays", s.expiryWithinDays);
-		s.transitDays = setting(serviceId, "transitDays", s.transitDays);
 		s.minTransferQty = setting(serviceId, "minTransferQty", s.minTransferQty);
-		s.rebalanceTargetDays = setting(serviceId, "rebalanceTargetDays", s.rebalanceTargetDays);
 		s.oldTaskDays = setting(serviceId, "oldTaskDays", s.oldTaskDays);
+		s.expiringSoonDays = setting(serviceId, "expiringSoonDays", s.expiringSoonDays);
 		s.draftIndentDays = setting(serviceId, "draftIndentDays", s.draftIndentDays);
 		return s;
 	}
@@ -411,8 +410,13 @@ public class InventorySuggestionService {
 		return list;
 	}
 
-	/* ============================== 2. rebalance ============================== */
+	/* ============================== 2. rebalance (v1.1: against indents) ============================== */
 
+	/**
+	 * Indent lines waiting on the stores in scope that can be filled from a batch about to expire in the
+	 * approver's store (first expiry, first out). A lower store gets stock only through an indent, so only
+	 * open indents create a suggestion; consumption is not used here.
+	 */
 	@Transactional(readOnly = true)
 	public Map<String, Object> rebalance(StockContext ctx, JsonObject body) {
 		Integer serviceId = serviceId(body);
@@ -422,7 +426,7 @@ public class InventorySuggestionService {
 			cfg.expiryWithinDays = within;
 		}
 		Map<Integer, Store> scope = stores(ctx, serviceId, body);
-		List<Map<String, Object>> list = suggestTransfers(scope, cfg);
+		List<Map<String, Object>> list = sendFirst(scope.keySet(), cfg);
 		int pageNo = StockSupport.pageNo(body);
 		int pageSize = Math.min(MAX_PAGE, StockSupport.pageSize(body));
 		Map<String, Object> res = new LinkedHashMap<>();
@@ -432,145 +436,241 @@ public class InventorySuggestionService {
 		return res;
 	}
 
-	private List<Map<String, Object>> suggestTransfers(Map<Integer, Store> scope, Settings cfg) {
-		List<Map<String, Object>> out = new ArrayList<>();
-		if (scope.isEmpty()) {
+	/** Open indent header statuses; Submitted / Hold use the requested qty, the others the approved qty. */
+	private static final String OPEN_INDENT = "'Submitted', 'Hold', 'Approved', 'Partially Approved'";
+
+	/** One open indent line: [indentId, number, status, date, from (raising store), to (approver), itemId, pendingQty]. */
+	private List<Object[]> openIndentLines(Collection<Integer> approverStores) {
+		List<Object[]> out = new ArrayList<>();
+		if (approverStores.isEmpty()) {
 			return out;
 		}
-		Map<String, Stat> stats = stats(scope.keySet(), cfg);
-		LocalDate today = LocalDate.now();
-		Date horizon = Date.valueOf(today.plusDays(cfg.expiryWithinDays));
+		// pendingQty = approved (requested while Submitted / Hold) - qty on transfers against the indent
+		// for the item that are not cancelled (in transit counts as sent)
+		for (Object[] r : rows("SELECT r.IndentID, r.IndentNumber, r.Status, r.IndentDate, r.FromFacilityID, "
+				+ "r.ToFacilityID, i.ItemID, SUM(CASE WHEN r.Status IN ('Submitted', 'Hold') THEN i.RequestedQty "
+				+ "ELSE COALESCE(i.ApprovedQty, 0) END) FROM t_indent_request r JOIN t_indent_item i ON i.IndentID = "
+				+ "r.IndentID AND i.Deleted = 0 AND i.ItemID IS NOT NULL AND i.Status NOT IN ('Rejected', 'Cancelled') "
+				+ "WHERE r.Deleted = 0 AND r.ToFacilityID IN (:s) AND r.Status IN (" + OPEN_INDENT + ") "
+				+ "GROUP BY r.IndentID, r.IndentNumber, r.Status, r.IndentDate, r.FromFacilityID, r.ToFacilityID, "
+				+ "i.ItemID ORDER BY r.IndentDate, r.IndentID, i.ItemID", approverStores, null)) {
+			out.add(new Object[] { toInt(r[0]), r[1], r[2], r[3], toInt(r[4]), toInt(r[5]), toInt(r[6]),
+					toIntOrZero(r[7]) });
+		}
+		if (out.isEmpty()) {
+			return out;
+		}
+		Set<Integer> indentIds = new HashSet<>();
+		out.forEach(o -> indentIds.add((Integer) o[0]));
+		Map<String, Integer> sent = new HashMap<>();
+		for (Object[] r : rows("SELECT m.AgainstIndentID, l.ItemID, SUM(l.TransferredQuantity) FROM t_inventory_movement m "
+				+ "JOIN t_inventory_movement_line l ON l.MovementID = m.MovementID AND (l.Deleted IS NULL OR l.Deleted = 0) "
+				+ "WHERE m.MovementType = 'TRANSFER' AND m.Status <> 'Cancelled' AND (m.Deleted IS NULL OR m.Deleted = 0) "
+				+ "AND m.AgainstIndentID IN (:s) GROUP BY m.AgainstIndentID, l.ItemID", indentIds, null)) {
+			sent.put(toInt(r[0]) + "|" + toInt(r[1]), toIntOrZero(r[2]));
+		}
+		List<Object[]> open = new ArrayList<>();
+		for (Object[] o : out) {
+			int pending = (Integer) o[7] - sent.getOrDefault(o[0] + "|" + o[6], 0);
+			if (pending > 0) {
+				o[7] = pending;
+				open.add(o);
+			}
+		}
+		return open;
+	}
+
+	/** Batch of an item in a store: [batchID, batchNo, expiry, qty, unitCost]; not expired, qty above 0. */
+	static final class Batch {
+		Integer batchId;
+		Integer facilityId;
+		Integer itemId;
+		String batchNo;
+		Object expiry;
+		LocalDate expiryDate;
+		int qty;
+		BigDecimal unitCost;
+	}
+
+	/** Not-expired batches with stock expiring within the horizon, soonest first; batches in a pending transfer left out. */
+	private List<Batch> expiringBatches(Collection<Integer> stores, int withinDays, boolean skipMoving) {
+		List<Batch> out = new ArrayList<>();
+		if (stores.isEmpty()) {
+			return out;
+		}
+		Date horizon = Date.valueOf(LocalDate.now().plusDays(withinDays));
 		@SuppressWarnings("unchecked")
 		List<Object[]> batches = em.createNativeQuery("SELECT e.FacilityID, e.ItemID, e.BatchNo, e.ExpiryDate, "
 				+ "MIN(e.ItemStockEntryID), SUM(e.QuantityInHand), SUM(e.TotalCostPrice), SUM(e.Quantity) "
 				+ "FROM t_itemstockentry e WHERE e.FacilityID IN (:s) AND (e.Deleted IS NULL OR e.Deleted = 0) "
 				+ "AND e.QuantityInHand > 0 AND e.ExpiryDate >= CURDATE() AND e.ExpiryDate <= :h "
-				+ "GROUP BY e.FacilityID, e.ItemID, e.BatchNo, e.ExpiryDate ORDER BY e.ExpiryDate, e.FacilityID, e.ItemID")
-				.setParameter("s", scope.keySet()).setParameter("h", horizon).getResultList();
-		if (batches.isEmpty()) {
+				+ "GROUP BY e.FacilityID, e.ItemID, e.BatchNo, e.ExpiryDate "
+				+ "ORDER BY e.ExpiryDate, MIN(e.ItemStockEntryID)")
+				.setParameter("s", stores).setParameter("h", horizon).getResultList();
+		Set<String> moving = new HashSet<>();
+		if (skipMoving && !batches.isEmpty()) {
+			for (Object[] r : rows("SELECT m.FromFacilityID, l.ItemID, l.BatchNo FROM t_inventory_movement m "
+					+ "JOIN t_inventory_movement_line l ON l.MovementID = m.MovementID AND (l.Deleted IS NULL OR l.Deleted = 0) "
+					+ "WHERE m.MovementType = 'TRANSFER' AND m.Status IN ('In Transit', 'Partially Received') "
+					+ "AND (m.Deleted IS NULL OR m.Deleted = 0) AND m.FromFacilityID IN (:s) " + NOT_RECEIVED,
+					stores, null)) {
+				moving.add(toInt(r[0]) + "|" + toInt(r[1]) + "|" + norm((String) r[2]));
+			}
+		}
+		for (Object[] b : batches) {
+			if (moving.contains(toInt(b[0]) + "|" + toInt(b[1]) + "|" + norm((String) b[2]))) {
+				continue;
+			}
+			Batch x = new Batch();
+			x.facilityId = toInt(b[0]);
+			x.itemId = toInt(b[1]);
+			x.batchNo = (String) b[2];
+			x.expiry = b[3];
+			x.expiryDate = StockSupport.toDate(b[3]).toLocalDate();
+			x.batchId = toInt(b[4]);
+			x.qty = toIntOrZero(b[5]);
+			BigDecimal cost = StockSupport.unitCostOf(b[6], b[7]);
+			x.unitCost = cost == null ? null : cost.setScale(2, RoundingMode.HALF_UP);
+			out.add(x);
+		}
+		return out;
+	}
+
+	/** Endpoint 2 rows: each open indent line filled from the approver's soonest-expiring batches, one row per batch. */
+	private List<Map<String, Object>> sendFirst(Collection<Integer> stores, Settings cfg) {
+		List<Map<String, Object>> out = new ArrayList<>();
+		List<Object[]> lines = openIndentLines(stores);
+		if (lines.isEmpty()) {
 			return out;
 		}
-		// batches already on the way in a pending transfer are not suggested again
-		Set<String> moving = new HashSet<>();
-		for (Object[] r : rows("SELECT m.FromFacilityID, l.ItemID, l.BatchNo FROM t_inventory_movement m "
-				+ "JOIN t_inventory_movement_line l ON l.MovementID = m.MovementID AND (l.Deleted IS NULL OR l.Deleted = 0) "
-				+ "WHERE m.MovementType = 'TRANSFER' AND m.Status IN ('In Transit', 'Partially Received') "
-				+ "AND (m.Deleted IS NULL OR m.Deleted = 0) AND m.FromFacilityID IN (:s) " + NOT_RECEIVED,
-				scope.keySet(), null)) {
-			moving.add(toInt(r[0]) + "|" + toInt(r[1]) + "|" + norm((String) r[2]));
+		Set<Integer> approvers = new HashSet<>();
+		lines.forEach(l -> approvers.add((Integer) l[5]));
+		Map<String, List<Batch>> byStoreItem = new LinkedHashMap<>();
+		for (Batch b : expiringBatches(approvers, cfg.expiryWithinDays, true)) {
+			byStoreItem.computeIfAbsent(b.facilityId + "|" + b.itemId, k -> new ArrayList<>()).add(b);
 		}
-		Map<String, Integer> earlierQty = new HashMap<>(); // stock of the same store + item expiring earlier
-		Map<String, Integer> allocated = new HashMap<>(); // suggested into a target store + item so far
-		Set<Integer> items = new HashSet<>();
-		Set<Integer> facs = new HashSet<>(scope.keySet());
+		if (byStoreItem.isEmpty()) {
+			return out;
+		}
+		LocalDate today = LocalDate.now();
+		Map<Integer, Integer> left = new HashMap<>(); // batch qty not yet suggested to an older indent
 		List<Object[]> picks = new ArrayList<>();
-		for (Object[] b : batches) {
-			Integer src = toInt(b[0]);
-			Integer itemId = toInt(b[1]);
-			String batchNo = (String) b[2];
-			LocalDate expiry = StockSupport.toDate(b[3]).toLocalDate();
-			int qty = toIntOrZero(b[5]);
-			String srcKey = src + "|" + itemId;
-			int before = earlierQty.getOrDefault(srcKey, 0);
-			earlierQty.put(srcKey, before + qty);
-			if (moving.contains(srcKey + "|" + norm(batchNo))) {
+		Set<Integer> items = new HashSet<>();
+		Set<Integer> facs = new HashSet<>();
+		for (Object[] l : lines) { // oldest indent first
+			List<Batch> batches = byStoreItem.get(l[5] + "|" + l[6]);
+			if (batches == null) {
 				continue;
 			}
-			int daysToExpiry = (int) ChronoUnit.DAYS.between(today, expiry);
-			Stat srcStat = stats.get(srcKey);
-			double srcUse = srcStat == null ? 0 : srcStat.avgDailyUse;
-			// what the store uses before expiry goes to the earlier-expiring stock first (FEFO)
-			double usedFromBatch = Math.max(0, srcUse * daysToExpiry - before);
-			int surplus = (int) Math.floor(qty - usedFromBatch);
-			if (surplus < cfg.minTransferQty || daysToExpiry - cfg.transitDays <= 0) {
-				continue;
-			}
-			Store from = scope.get(src);
-			List<Stat> targets = new ArrayList<>();
-			for (Store to : scope.values()) {
-				if (to.id.equals(src) || !canTransfer(from, to)) {
-					continue;
-				}
-				Stat t = stats.get(to.id + "|" + itemId);
-				if (t == null || t.avgDailyUse <= 0) {
-					continue;
-				}
-				int extra = allocated.getOrDefault(to.id + "|" + itemId, 0);
-				Integer daysLeft = (int) Math.floor((t.usable + t.incoming + extra) / t.avgDailyUse);
-				boolean below = t.threshold != null && t.usable + extra < t.threshold;
-				if (daysLeft <= cfg.rebalanceTargetDays || below) {
-					targets.add(t);
-				}
-			}
-			targets.sort(Comparator.comparing((Stat t) -> (t.usable + t.incoming
-					+ allocated.getOrDefault(t.facilityId + "|" + itemId, 0)) / t.avgDailyUse));
-			BigDecimal cost = StockSupport.unitCostOf(b[6], b[7]);
-			BigDecimal unitCost = cost == null ? null : cost.setScale(2, RoundingMode.HALF_UP);
-			for (Stat t : targets) {
-				if (surplus < cfg.minTransferQty) {
+			int pending = (Integer) l[7];
+			for (Batch b : batches) {
+				if (pending <= 0) {
 					break;
 				}
-				String tKey = t.facilityId + "|" + itemId;
-				int extra = allocated.getOrDefault(tKey, 0);
-				int need = (int) Math.ceil(t.avgDailyUse * Math.min(cfg.coverDays, daysToExpiry - cfg.transitDays))
-						- t.usable - t.incoming - extra;
-				int move = Math.min(surplus, need);
-				if (move < cfg.minTransferQty) {
+				int avail = left.getOrDefault(b.batchId, b.qty);
+				int qty = Math.min(pending, avail);
+				if (qty < cfg.minTransferQty) {
 					continue;
 				}
-				surplus -= move;
-				allocated.put(tKey, extra + move);
-				items.add(itemId);
-				picks.add(new Object[] { b, t, move, unitCost, daysToExpiry, srcUse });
+				picks.add(new Object[] { l, b, pending, qty });
+				left.put(b.batchId, avail - qty);
+				pending -= qty;
+				items.add(b.itemId);
+				facs.add((Integer) l[4]);
+				facs.add((Integer) l[5]);
 			}
 		}
 		Map<Integer, String[]> itemInfo = itemInfo(items);
 		Map<Integer, Object[]> storeInfo = storeInfo(facs);
 		for (Object[] p : picks) {
-			Object[] b = (Object[]) p[0];
-			Stat t = (Stat) p[1];
-			int move = (Integer) p[2];
-			BigDecimal unitCost = (BigDecimal) p[3];
-			Integer src = toInt(b[0]);
+			Object[] l = (Object[]) p[0];
+			Batch b = (Batch) p[1];
+			int qty = (Integer) p[3];
 			Map<String, Object> m = new LinkedHashMap<>();
-			m.put("itemID", toInt(b[1]));
-			m.put("itemName", itemInfo.getOrDefault(toInt(b[1]), new String[2])[0]);
-			m.put("batchID", toInt(b[4]));
-			m.put("batchNo", b[2]);
-			m.put("expiryDate", StockSupport.dateStr(b[3]));
-			m.put("daysToExpiry", p[4]);
-			m.put("fromFacilityID", src);
-			m.put("fromStoreName", storeInfo.getOrDefault(src, new Object[3])[0]);
-			m.put("fromAvgDailyUse", round1((Double) p[5]));
-			m.put("batchQty", toIntOrZero(b[5]));
-			m.put("toFacilityID", t.facilityId);
-			m.put("toStoreName", storeInfo.getOrDefault(t.facilityId, new Object[3])[0]);
-			m.put("toAvgDailyUse", round1(t.avgDailyUse));
-			m.put("toUsableStock", t.usable);
-			m.put("suggestedQty", move);
-			m.put("unitCost", unitCost);
-			m.put("valueSaved", unitCost == null ? null
-					: unitCost.multiply(BigDecimal.valueOf(move)).setScale(2, RoundingMode.HALF_UP));
-			m.put("suggestionRef", toInt(b[4]) + ":" + t.facilityId);
+			m.put("indentId", l[0]);
+			m.put("indentNumber", l[1]);
+			m.put("indentStatus", l[2]);
+			m.put("indentDate", StockSupport.dateStr(l[3]));
+			m.put("fromFacilityID", l[5]); // the approver's store sends
+			m.put("fromStoreName", storeInfo.getOrDefault((Integer) l[5], new Object[3])[0]);
+			m.put("toFacilityID", l[4]); // the store that raised the indent
+			m.put("toStoreName", storeInfo.getOrDefault((Integer) l[4], new Object[3])[0]);
+			m.put("itemID", b.itemId);
+			m.put("itemName", itemInfo.getOrDefault(b.itemId, new String[2])[0]);
+			m.put("pendingQty", p[2]);
+			m.put("batchID", b.batchId);
+			m.put("batchNo", b.batchNo);
+			m.put("expiryDate", StockSupport.dateStr(b.expiry));
+			m.put("daysToExpiry", (int) ChronoUnit.DAYS.between(today, b.expiryDate));
+			m.put("batchQty", b.qty);
+			m.put("suggestedQty", qty);
+			m.put("unitCost", b.unitCost);
+			m.put("valueSaved", b.unitCost == null ? null
+					: b.unitCost.multiply(BigDecimal.valueOf(qty)).setScale(2, RoundingMode.HALF_UP));
 			out.add(m);
 		}
-		out.sort(Comparator.comparing((Map<String, Object> m) -> (BigDecimal) m.get("valueSaved"),
-				Comparator.nullsLast(Comparator.reverseOrder())));
+		out.sort(Comparator.comparing((Map<String, Object> m) -> (Integer) m.get("daysToExpiry"))
+				.thenComparing(m -> (String) m.get("indentDate"), Comparator.nullsLast(Comparator.naturalOrder()))
+				.thenComparing(m -> (Integer) m.get("indentId")));
 		return out;
 	}
 
-	/** Same rule as inventory/getTransferDestinations: National -> any lower store; State -> its districts; District -> its blocks. */
-	private static boolean canTransfer(Store from, Store to) {
-		if (StockContext.NATIONAL.equals(from.level)) {
-			return !StockContext.NATIONAL.equals(to.level);
+	/* ============================== 5. expiringStock (v1.1) ============================== */
+
+	/** The admin's batches expiring within withinDays (default 90), soonest first; onIndent when Endpoint 2 sends it. */
+	@Transactional(readOnly = true)
+	public Map<String, Object> expiringStock(StockContext ctx, JsonObject body) {
+		Integer serviceId = serviceId(body);
+		Settings cfg = settings(serviceId);
+		Integer within = integer(body, "withinDays");
+		int withinDays = within != null && within > 0 ? within : cfg.expiryWithinDays;
+		Map<Integer, Store> scope = stores(ctx, serviceId, body);
+		List<Map<String, Object>> list = expiringRows(scope.keySet(), cfg, withinDays, null);
+		int pageNo = StockSupport.pageNo(body);
+		int pageSize = Math.min(MAX_PAGE, StockSupport.pageSize(body));
+		Map<String, Object> res = new LinkedHashMap<>();
+		res.put("totalRecords", list.size());
+		res.put("withinDays", withinDays);
+		res.put("rows", page(list, pageNo, pageSize));
+		return res;
+	}
+
+	private List<Map<String, Object>> expiringRows(Collection<Integer> stores, Settings cfg, int withinDays,
+			List<Map<String, Object>> sendFirstRows) {
+		List<Map<String, Object>> out = new ArrayList<>();
+		List<Batch> batches = expiringBatches(stores, withinDays, false);
+		if (batches.isEmpty()) {
+			return out;
 		}
-		if (StockContext.STATE.equals(from.level)) {
-			return StockContext.DISTRICT.equals(to.level) && Objects.equals(from.stateId, to.stateId);
+		Set<Integer> onIndent = new HashSet<>();
+		(sendFirstRows != null ? sendFirstRows : sendFirst(stores, cfg)).forEach(r -> onIndent.add((Integer) r.get("batchID")));
+		Set<Integer> items = new HashSet<>();
+		Set<Integer> facs = new HashSet<>();
+		batches.forEach(b -> {
+			items.add(b.itemId);
+			facs.add(b.facilityId);
+		});
+		Map<Integer, String[]> itemInfo = itemInfo(items);
+		Map<Integer, Object[]> storeInfo = storeInfo(facs);
+		LocalDate today = LocalDate.now();
+		for (Batch b : batches) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("facilityID", b.facilityId);
+			m.put("storeName", storeInfo.getOrDefault(b.facilityId, new Object[3])[0]);
+			m.put("itemID", b.itemId);
+			m.put("itemName", itemInfo.getOrDefault(b.itemId, new String[2])[0]);
+			m.put("batchID", b.batchId);
+			m.put("batchNo", b.batchNo);
+			m.put("expiryDate", StockSupport.dateStr(b.expiry));
+			m.put("daysToExpiry", (int) ChronoUnit.DAYS.between(today, b.expiryDate));
+			m.put("qty", b.qty);
+			m.put("unitCost", b.unitCost);
+			m.put("value", b.unitCost == null ? null
+					: b.unitCost.multiply(BigDecimal.valueOf(b.qty)).setScale(2, RoundingMode.HALF_UP));
+			m.put("onIndent", onIndent.contains(b.batchId));
+			out.add(m);
 		}
-		if (StockContext.DISTRICT.equals(from.level)) {
-			return StockContext.BLOCK.equals(to.level) && Objects.equals(from.districtId, to.districtId);
-		}
-		return false;
+		return out;
 	}
 
 	/* ============================== 3. myTasks ============================== */
@@ -608,9 +708,8 @@ public class InventorySuggestionService {
 			}
 		}
 		if (!risk.isEmpty()) {
-			tasks.add(task("STOCK_OUT_RISK", critical ? "HIGH" : "MEDIUM", risk.size(), null,
-					risk.size() + (risk.size() == 1 ? " item is" : " items are") + " running out with no indent raised",
-					"RAISE_INDENT", new ArrayList<>(new LinkedHashSet<>(risk))));
+			tasks.add(task("STOCK_OUT_RISK", critical ? "HIGH" : "MEDIUM", risk.size(), null, "RAISE_INDENT",
+					new ArrayList<>(new LinkedHashSet<>(risk))));
 		}
 		if (!own.isEmpty()) {
 			idsTask(tasks, "TRANSFER_RECEIPT", "RECEIPT", "SELECT m.MovementID, DATEDIFF(CURDATE(), m.MovementDate) "
@@ -623,17 +722,28 @@ public class InventorySuggestionService {
 				+ "FROM t_itemstockentry e WHERE e.FacilityID IN (:s) AND (e.Deleted IS NULL OR e.Deleted = 0) "
 				+ "AND e.QuantityInHand > 0 AND e.ExpiryDate < CURDATE()").setParameter("s", scope.keySet()).getResultList();
 		if (!expired.isEmpty()) {
-			tasks.add(task("EXPIRED_STOCK", "HIGH", expired.size(), maxDays(expired),
-					expired.size() + (expired.size() == 1 ? " batch has" : " batches have") + " expired stock to write off",
-					"STOCK_ADJUSTMENT", ids(expired)));
+			tasks.add(task("EXPIRED_STOCK", "HIGH", expired.size(), maxDays(expired), "STOCK_ADJUSTMENT", ids(expired)));
 		}
-		List<Map<String, Object>> rebalance = suggestTransfers(scope, cfg);
-		if (!rebalance.isEmpty()) {
-			List<Integer> batchIds = new ArrayList<>();
-			rebalance.forEach(r -> batchIds.add((Integer) r.get("batchID")));
-			tasks.add(task("EXPIRY_REBALANCE", "MEDIUM", rebalance.size(), null, rebalance.size()
-					+ (rebalance.size() == 1 ? " expiring batch" : " expiring batches") + " can be moved to a store that needs it",
-					"STOCK_TRANSFER", new ArrayList<>(new LinkedHashSet<>(batchIds))));
+		// v1.1: indents that a soon-expiring batch can fill (approvers only), and expiring batches no indent asks for
+		List<Map<String, Object>> sendFirst = sendFirst(scope.keySet(), cfg);
+		if (canApprove && !sendFirst.isEmpty()) {
+			Set<Integer> indentIds = new LinkedHashSet<>();
+			boolean soon = false;
+			for (Map<String, Object> r : sendFirst) {
+				indentIds.add((Integer) r.get("indentId"));
+				soon |= (Integer) r.get("daysToExpiry") <= cfg.expiringSoonDays;
+			}
+			tasks.add(task("EXPIRY_REBALANCE", soon ? "HIGH" : "MEDIUM", indentIds.size(), null, "APPROVE_INDENT",
+					new ArrayList<>(indentIds)));
+		}
+		int expiringSoon = 0;
+		for (Map<String, Object> r : expiringRows(scope.keySet(), cfg, cfg.expiringSoonDays, sendFirst)) {
+			if (!Boolean.TRUE.equals(r.get("onIndent"))) {
+				expiringSoon++;
+			}
+		}
+		if (expiringSoon > 0) {
+			tasks.add(task("EXPIRING_SOON", "MEDIUM", expiringSoon, null, null, null));
 		}
 		if (!own.isEmpty() && tableExists("t_stock_discrepancy")) {
 			idsTask(tasks, "DISCREPANCY_OPEN", "DISCREPANCY", "SELECT d.DiscrepancyID, DATEDIFF(CURDATE(), "
@@ -645,7 +755,7 @@ public class InventorySuggestionService {
 					+ "DATEDIFF(CURDATE(), DATE(lp.CreatedDate)) FROM t_local_purchase lp WHERE lp.Deleted = 0 "
 					+ "AND lp.ApproverFacilityID IN (:s) AND UPPER(lp.ApprovalStatus) = 'PENDING'", own, null);
 		}
-		if (!own.isEmpty()) {
+		if (!own.isEmpty() && !StockContext.NATIONAL.equals(ctx.level)) { // National raises no indents
 			@SuppressWarnings("unchecked")
 			List<Object[]> drafts = em.createNativeQuery("SELECT r.IndentID, DATEDIFF(CURDATE(), DATE(r.CreatedDate)) "
 					+ "FROM t_indent_request r WHERE r.Deleted = 0 AND r.FromFacilityID IN (:s) AND r.Status = 'Draft' "
@@ -653,8 +763,7 @@ public class InventorySuggestionService {
 					.setParameter("d", java.sql.Timestamp.valueOf(LocalDate.now().minusDays(cfg.draftIndentDays).atTime(23, 59, 59)))
 					.getResultList();
 			if (!drafts.isEmpty()) {
-				tasks.add(task("DRAFT_INDENT", "LOW", drafts.size(), maxDays(drafts), drafts.size()
-						+ (drafts.size() == 1 ? " indent is" : " indents are") + " still in Draft", "MY_INDENTS", ids(drafts)));
+				tasks.add(task("DRAFT_INDENT", "LOW", drafts.size(), maxDays(drafts), "MY_INDENTS", ids(drafts)));
 			}
 		}
 		Map<String, Integer> rank = Map.of("HIGH", 0, "MEDIUM", 1, "LOW", 2);
@@ -673,31 +782,23 @@ public class InventorySuggestionService {
 		}
 		Integer oldest = maxDays(rs);
 		String priority = highAfterDays != null && oldest != null && oldest >= highAfterDays ? "HIGH" : "MEDIUM";
-		int n = rs.size();
-		String text;
-		if ("TRANSFER_RECEIPT".equals(type)) {
-			text = n + (n == 1 ? " transfer has arrived" : " transfers have arrived");
-		} else if ("DISCREPANCY_OPEN".equals(type)) {
-			text = n + (n == 1 ? " discrepancy to close" : " discrepancies to close");
-		} else if ("INDENT_APPROVAL".equals(type)) {
-			text = n + (n == 1 ? " indent is" : " indents are") + " waiting for your approval";
-		} else {
-			text = n + (n == 1 ? " local purchase is" : " local purchases are") + " waiting for your approval";
-		}
-		tasks.add(task(type, priority, n, oldest, text, screen, ids(rs)));
+		tasks.add(task(type, priority, rs.size(), oldest, screen, ids(rs)));
 	}
 
-	private static Map<String, Object> task(String type, String priority, int count, Integer oldestDays, String title,
-			String screen, List<Integer> ids) {
+	/** A task: type code, priority, count, oldest age in days and where to go; no text (the UI words it). */
+	private static Map<String, Object> task(String type, String priority, int count, Integer oldestDays, String screen,
+			List<Integer> ids) {
 		Map<String, Object> t = new LinkedHashMap<>();
 		t.put("type", type);
 		t.put("priority", priority);
 		t.put("count", count);
 		t.put("oldestDays", oldestDays);
-		t.put("title", title);
-		Map<String, Object> target = new LinkedHashMap<>();
-		target.put("screen", screen);
-		target.put("ids", ids.size() > MAX_PAGE ? ids.subList(0, MAX_PAGE) : ids);
+		Map<String, Object> target = null;
+		if (screen != null) {
+			target = new LinkedHashMap<>();
+			target.put("screen", screen);
+			target.put("ids", ids == null ? List.of() : ids.size() > MAX_PAGE ? ids.subList(0, MAX_PAGE) : ids);
+		}
 		t.put("target", target);
 		return t;
 	}

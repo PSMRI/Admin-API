@@ -157,6 +157,22 @@ public class IndentViewBuilder {
 			indentRepo.findAllById(dupIndentIds).forEach(d -> dupIndents.put(d.getIndentId(), d));
 		}
 		LocalDateTime now = LocalDateTime.now();
+		// Approver view: soonest-expiring batch of each item in the approver's store
+		Map<Integer, Map<Integer, String[]>> earliest = new HashMap<>();
+		if (view == View.APPROVER) {
+			for (Indent i : indents) {
+				Set<Integer> ids = new HashSet<>();
+				for (IndentItem li : byIndent.getOrDefault(i.getIndentId(), List.of())) {
+					if (li.getItemId() != null) {
+						ids.add(li.getItemId());
+					}
+				}
+				if (!ids.isEmpty() && i.getToFacilityId() != null) {
+					earliest.computeIfAbsent(i.getToFacilityId(), k -> new HashMap<>())
+							.putAll(lookup.findEarliestExpiry(i.getToFacilityId(), ids));
+				}
+			}
+		}
 
 		for (Indent i : indents) {
 			i.setFromStoreName(storeNames.get(i.getFromFacilityId()));
@@ -197,6 +213,10 @@ public class IndentViewBuilder {
 				}
 				if (view == View.APPROVER) {
 					li.setSupplierAvailableStock(supplierStock(i.getToFacilityId(), li));
+					String[] e = li.getItemId() == null ? null
+							: earliest.getOrDefault(i.getToFacilityId(), Map.of()).get(li.getItemId());
+					li.setEarliestExpiryBatchNo(e == null ? null : e[0]);
+					li.setEarliestExpiryDate(e == null ? null : e[1]);
 					Indent dup = dupIndents.get(li.getDuplicateOfIndentId());
 					if (dup != null) {
 						li.setDuplicateOfIndentNumber(dup.getIndentNumber());
@@ -268,6 +288,8 @@ public class IndentViewBuilder {
 					l.remove("duplicateOfIndentNumber");
 					l.remove("duplicateOfIndentStatus");
 					l.remove("supplierAvailableStock");
+					l.remove("earliestExpiryBatchNo");
+					l.remove("earliestExpiryDate");
 				}
 				if (IndentItem.LINE_ITEM.equals(li.getLineType())) {
 					for (String f : new String[] { "assetCategoryId", "assetType", "assetName", "assetCode",

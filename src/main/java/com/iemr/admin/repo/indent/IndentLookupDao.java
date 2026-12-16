@@ -454,6 +454,27 @@ public class IndentLookupDao {
 		return toIntOrZero(v);
 	}
 
+	/**
+	 * Per item: [batchNo, expiry yyyy-MM-dd] of the soonest-expiring, not-expired batch with stock in the store
+	 * (smart suggestions: "Send batch B-221 first" on Approve Indent).
+	 */
+	public Map<Integer, String[]> findEarliestExpiry(Integer facilityId, Collection<Integer> itemIds) {
+		Map<Integer, String[]> out = new HashMap<>();
+		if (facilityId == null || itemIds == null || itemIds.isEmpty()) {
+			return out;
+		}
+		@SuppressWarnings("unchecked")
+		List<Object[]> rows = em.createNativeQuery("SELECT s.ItemID, s.BatchNo, DATE_FORMAT(s.ExpiryDate, '%Y-%m-%d') "
+				+ "FROM t_itemstockentry s WHERE s.FacilityID = :f AND s.ItemID IN (:i) AND (s.Deleted IS NULL OR "
+				+ "s.Deleted = 0) AND s.QuantityInHand > 0 AND s.ExpiryDate >= CURDATE() "
+				+ "ORDER BY s.ItemID, s.ExpiryDate, s.ItemStockEntryID").setParameter("f", facilityId)
+				.setParameter("i", itemIds).getResultList();
+		for (Object[] r : rows) {
+			out.putIfAbsent(toInt(r[0]), new String[] { (String) r[1], (String) r[2] });
+		}
+		return out;
+	}
+
 	/** Threshold (min) level from Item-to-Store mapping, or null when not configured. */
 	public Integer getItemThreshold(Integer facilityId, Integer itemId) {
 		Object v = em.createNativeQuery("SELECT MAX(m.ThresholdLevel) FROM m_itemfacilitymapping m "

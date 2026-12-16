@@ -75,11 +75,18 @@ public class InventorySuggestionController {
 		return run(request, body, suggestions::daysOfStock);
 	}
 
-	@Operation(summary = "Save stock from expiry: expiring batches matched with a store that will use them "
-			+ "{serviceID, storeIds?, expiryWithinDays?, pageNo, pageSize}")
+	@Operation(summary = "Send first against an indent: open indent lines a soon-expiring batch of the approver's "
+			+ "store can fill (FEFO) {serviceID, storeIds?, expiryWithinDays?, pageNo, pageSize}")
 	@PostMapping(value = "/rebalance", headers = "Authorization", produces = "application/json")
 	public String rebalance(@RequestBody(required = false) String body, HttpServletRequest request) {
 		return run(request, body, suggestions::rebalance);
+	}
+
+	@Operation(summary = "Expiring soon: batches expiring within withinDays (default 90), onIndent when an indent "
+			+ "can take them {serviceID, storeIds?, withinDays?, pageNo, pageSize}")
+	@PostMapping(value = "/expiringStock", headers = "Authorization", produces = "application/json")
+	public String expiringStock(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, suggestions::expiringStock);
 	}
 
 	@Operation(summary = "Today's tasks, most urgent first {serviceID}")

@@ -427,9 +427,10 @@ public class StockTransferService {
 					.setParameter("b", batchNo).setParameter("e", tk.expiryDate).setParameter("q", qty)
 					.setParameter("c", tk.unitCost == null ? null : tk.unitCost.setScale(2, RoundingMode.HALF_UP))
 					.setParameter("rem", str(i, "remarks")).executeUpdate();
-			// Smart suggestions: the rebalance suggestion this line came from ("batchID:toFacilityID"),
-			// on the line or for the whole transfer; counted in expirySavedThisMonth once received
-			String suggestionRef = str(i, "suggestionRef") != null ? str(i, "suggestionRef") : str(body, "suggestionRef");
+			// Smart suggestions v1.1: the rebalance suggestion this line came from, {indentId, batchID}
+			// (stored as "indentId:batchID"), on the line or for the whole transfer; counted in
+			// expirySavedThisMonth once received
+			String suggestionRef = suggestionRef(i) != null ? suggestionRef(i) : suggestionRef(body);
 			if (suggestionRef != null && !suggestionRef.isBlank() && hasSuggestionRef()) {
 				em.createNativeQuery("UPDATE t_inventory_movement_line SET SuggestionRef = :r WHERE MovementLineID = "
 						+ "LAST_INSERT_ID()").setParameter("r", suggestionRef.trim().length() > 100
@@ -800,6 +801,28 @@ public class StockTransferService {
 	}
 
 	private Boolean suggestionRefColumn;
+
+	/** suggestionRef as {"indentId": 12, "batchID": 9931} -> "12:9931"; a plain string is kept as sent. */
+	static String suggestionRef(JsonObject o) {
+		if (o == null || !o.has("suggestionRef") || o.get("suggestionRef").isJsonNull()) {
+			return null;
+		}
+		com.google.gson.JsonElement e = o.get("suggestionRef");
+		if (e.isJsonObject()) {
+			JsonObject r = e.getAsJsonObject();
+			Integer indentId = integer(r, "indentId") != null ? integer(r, "indentId") : integer(r, "indentID");
+			Integer batchId = integer(r, "batchID") != null ? integer(r, "batchID") : integer(r, "batchId");
+			if (indentId == null && batchId == null) {
+				return null;
+			}
+			return (indentId == null ? "" : indentId) + ":" + (batchId == null ? "" : batchId);
+		}
+		if (e.isJsonPrimitive()) {
+			String s = e.getAsString();
+			return s.isBlank() ? null : s;
+		}
+		return null;
+	}
 
 	/** t_inventory_movement_line.SuggestionRef exists once db/inventory_suggestions.sql has run. */
 	private boolean hasSuggestionRef() {

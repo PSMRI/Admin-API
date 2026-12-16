@@ -187,6 +187,16 @@ public class IndentItem {
 	@Transient
 	private String duplicateOfIndentNumber;
 
+	/** Approver view only: soonest-expiring, not-expired batch of the item in the approver's store with stock. */
+	@Expose
+	@Transient
+	private String earliestExpiryBatchNo;
+
+	/** Approver view only: that batch's expiry date, yyyy-MM-dd. */
+	@Expose
+	@Transient
+	private String earliestExpiryDate;
+
 	/** Approver view only. */
 	@Expose
 	@Transient
