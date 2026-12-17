@@ -45,6 +45,8 @@ import com.iemr.admin.data.employeemaster.V_Userservicerolemapping;
 import com.iemr.admin.data.store.M_Facility;
 import com.iemr.admin.model.stockentry.StockInvoiceRequest;
 import com.iemr.admin.service.stockEntry.StockEntryService;
+import com.iemr.admin.service.stockmovement.StockContext;
+import com.iemr.admin.service.stockmovement.StockException;
 import com.iemr.admin.repo.assetmanagement.AssetUserMappingRepo;
 import com.iemr.admin.repository.store.MainStoreRepo;
 import com.iemr.admin.utils.Constants;
@@ -86,8 +88,8 @@ public class StockEntryController {
 		try {
 			UserStoreContext context = resolveInventoryUser(servletRequest, request == null
 					? null : request.getUsrMappingId());
-			if (!"national store manager".equals(normalizeRole(context.roleName))) {
-				response.setError(403, "Only the National Store Manager can enter stock against invoice");
+			if (!context.national) {
+				response.setError(403, "Only National users can enter stock against invoice");
 				return response.toString();
 			}
 			StockInvoice saved = stockEntryService.saveStockInvoice(request, context.userId,
@@ -96,6 +98,8 @@ public class StockEntryController {
 			stockReportService.postStockInvoice(saved.getStockInvoiceId(), context.facilityId,
 					stockSupport.userName(context.userId));
 			response.setResponse(saved.toString());
+		} catch (StockException e) {
+			response.setError(e.getStatusCode(), e.getMessage());
 		} catch (IllegalArgumentException e) {
 			response.setError(400, e.getMessage());
 		} catch (Exception e) {
@@ -115,6 +119,8 @@ public class StockEntryController {
 			UserStoreContext context = resolveInventoryUser(servletRequest, usrMappingId);
 			List<StockInvoice> invoices = stockEntryService.getStockInvoices(context.facilityId);
 			response.setResponse(invoices.toString());
+		} catch (StockException e) {
+			response.setError(e.getStatusCode(), e.getMessage());
 		} catch (IllegalArgumentException e) {
 			response.setError(400, e.getMessage());
 	} catch (Exception e) {
@@ -124,61 +130,15 @@ public class StockEntryController {
 		return response.toString();
 	}
 
+	/**
+	 * The caller's store, resolved as on the other Stock screens: an Inventory store mapping, or the
+	 * admin's store at the mapped location (National Admin: the National store). The old lookup
+	 * accepted only mappings of a service line named "Inventory" with a fixed store.
+	 */
 	private UserStoreContext resolveInventoryUser(HttpServletRequest request, Integer requestedMappingId) {
-		String jwtToken = request.getHeader(Constants.JWT_TOKEN);
-		if (jwtToken == null && request.getCookies() != null) {
-			for (Cookie cookie : request.getCookies()) {
-				if (Constants.JWT_TOKEN.equalsIgnoreCase(cookie.getName())) {
-					jwtToken = cookie.getValue();
-					break;
-				}
-			}
-		}
-		Claims claims = jwtToken == null ? null : jwtUtil.validateToken(jwtToken);
-		Object userIdClaim = claims == null ? null : claims.get("userId");
-		if (userIdClaim == null) {
-			throw new IllegalArgumentException("Authenticated user could not be identified");
-		}
-
-		Integer userId;
-		try {
-			userId = Integer.valueOf(userIdClaim.toString());
-		} catch (NumberFormatException e) {
-			throw new IllegalArgumentException("Authenticated user ID is invalid");
-		}
-
-		List<V_Userservicerolemapping> mappings =
-				assetUserMappingRepo.findActiveInventoryMappings(userId);
-		if (requestedMappingId != null) {
-			mappings = mappings.stream()
-					.filter(mapping -> requestedMappingId.equals(mapping.getuSRMappingID()))
-					.toList();
-		} else if (mappings.size() > 1) {
-			throw new IllegalArgumentException(
-					"usrMappingId is required when the user has multiple Inventory mappings");
-		}
-		if (mappings.isEmpty()) {
-			throw new IllegalArgumentException("No active Inventory work-location mapping was found");
-		}
-
-		V_Userservicerolemapping mapping = mappings.get(0);
-		if (mapping.getWorkingLocationID() == null) {
-			throw new IllegalArgumentException("The selected Inventory mapping has no store location");
-		}
-
-		Integer facilityId;
-		try {
-			facilityId = Integer.valueOf(mapping.getWorkingLocationID());
-		} catch (NumberFormatException e) {
-			throw new IllegalArgumentException("The selected Inventory mapping has an invalid store location");
-		}
-		M_Facility facility = mainStoreRepo.findByFacilityIDAndDeleted(facilityId, false);
-		if (facility == null) {
-			throw new IllegalArgumentException("The selected Inventory store is not active");
-		}
-
-		return new UserStoreContext(userId, facilityId, mapping.getProviderServiceMapID(),
-				mapping.getRoleName());
+		StockContext ctx = stockSupport.requireStore(request, requestedMappingId);
+		return new UserStoreContext(ctx.userId, ctx.storeId, ctx.providerServiceMapId, ctx.roleName,
+				StockContext.NATIONAL.equals(ctx.level));
 	}
 
 	private String normalizeRole(String roleName) {
@@ -190,13 +150,15 @@ public class StockEntryController {
 		private final Integer facilityId;
 		private final Integer providerServiceMapId;
 		private final String roleName;
+		private final boolean national;
 
 		private UserStoreContext(Integer userId, Integer facilityId, Integer providerServiceMapId,
-				String roleName) {
+				String roleName, boolean national) {
 			this.userId = userId;
 			this.facilityId = facilityId;
 			this.providerServiceMapId = providerServiceMapId;
 			this.roleName = roleName;
+			this.national = national;
 		}
 	}
 
