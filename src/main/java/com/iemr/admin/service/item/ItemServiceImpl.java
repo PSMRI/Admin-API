@@ -113,7 +113,7 @@ public class ItemServiceImpl implements ItemService {
 
 	/**
 	 * STOP-669: items of this service line (PSM) plus the "All States" items saved under another
-	 * state of the same provider and service, each marked with allStates.
+	 * state of the same service line (ServiceID, any provider), each marked with allStates.
 	 */
 	@SuppressWarnings("unchecked")
 	private List<ItemMaster> withAllStates(Integer providerServiceMapID, List<ItemMaster> own) {
@@ -123,7 +123,7 @@ public class ItemServiceImpl implements ItemService {
 		List<Object> flagged = em.createNativeQuery("SELECT i.ItemID FROM m_item i "
 				+ "JOIN m_providerservicemapping p ON p.ProviderServiceMapID = i.ProviderServiceMapID "
 				+ "JOIN m_providerservicemapping me ON me.ProviderServiceMapID = :psm "
-				+ "WHERE i.IsAllStates = 1 AND p.ServiceID = me.ServiceID AND p.ServiceProviderID = me.ServiceProviderID")
+				+ "WHERE i.IsAllStates = 1 AND p.ServiceID = me.ServiceID")
 				.setParameter("psm", providerServiceMapID).getResultList();
 		java.util.Set<Integer> ids = new java.util.LinkedHashSet<>();
 		for (Object o : flagged) {
