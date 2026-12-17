@@ -264,7 +264,8 @@ public class InventoryReportsService {
 		String out = "SUM(CASE WHEN l.CreatedDate >= :s AND l.MovementType = '%s' THEN l.OutQty ELSE 0 END)";
 		Query q = em.createNativeQuery("SELECT l.FacilityID, l.ItemID, TRIM(i.ItemCode), TRIM(i.ItemName), i.IsMedical, "
 				+ "SUM(CASE WHEN l.CreatedDate < :s THEN l.InQty - l.OutQty ELSE 0 END), "
-				+ String.format(in, "STOCK_ENTRY") + " + " + String.format(in, "RECEIPT_IN") + ", "
+				+ String.format(in, "STOCK_ENTRY") + " + " + String.format(in, "RECEIPT_IN") + " + "
+				+ String.format(in, "PHYSICAL_STOCK_ENTRY") + ", "
 				+ String.format(in, "LOCAL_PURCHASE") + ", "
 				+ String.format(out, "TRANSFER_OUT") + " - " + String.format(in, "TRANSFER_CANCEL") + ", "
 				+ String.format(out, "CAMP_ISSUE") + " - " + String.format(in, "CAMP_RETURN") + ", "
@@ -919,6 +920,8 @@ public class InventoryReportsService {
 			return t;
 		}
 		Integer itemId = intParam(f, "itemID");
+		// STOP-697: one movement type (STOCK_ENTRY, TRANSFER_OUT, PATIENT_ISSUE ...)
+		String movementType = blank(f.get("movementType")) ? null : f.get("movementType").trim();
 		Date from = dateParam(f, "fromDate");
 		Date to = dateParam(f, "toDate");
 		t.filters.put("fromDate", from);
@@ -939,11 +942,15 @@ public class InventoryReportsService {
 		Query q = em.createNativeQuery("SELECT l.FacilityID, l.CreatedDate, l.ItemID, TRIM(i.ItemName), l.BatchNo, l.ExpiryDate, "
 				+ "l.MovementType, l.RefNo, l.InQty, l.OutQty, l.UnitCost, l.CreatedBy FROM t_stock_ledger l "
 				+ "LEFT JOIN m_item i ON i.ItemID = l.ItemID WHERE l.FacilityID IN (:stores)"
-				+ (itemId == null ? "" : " AND l.ItemID = :item") + (from == null ? "" : " AND l.CreatedDate >= :from")
+				+ (itemId == null ? "" : " AND l.ItemID = :item") + (movementType == null ? "" : " AND l.MovementType = :mt")
+				+ (from == null ? "" : " AND l.CreatedDate >= :from")
 				+ (to == null ? "" : " AND l.CreatedDate < DATE_ADD(:to, INTERVAL 1 DAY)") + itemClassSql(f, "i")
 				+ " ORDER BY l.FacilityID, i.ItemName, l.ItemID, l.CreatedDate, l.LedgerID").setParameter("stores", stores.keySet());
 		if (itemId != null) {
 			q.setParameter("item", itemId);
+		}
+		if (movementType != null) {
+			q.setParameter("mt", movementType);
 		}
 		if (from != null) {
 			q.setParameter("from", from);
@@ -970,7 +977,8 @@ public class InventoryReportsService {
 			m.put("refNo", l[7]);
 			m.put("inQty", in);
 			m.put("outQty", out);
-			m.put("balance", bal);
+			// the running balance needs every movement: not shown when one movement type is filtered
+			m.put("balance", movementType == null ? bal : null);
 			m.put("unitCost", StockSupport.money(l[10]));
 			m.put("createdBy", l[11]);
 			t.rows.add(m);

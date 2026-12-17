@@ -87,6 +87,10 @@ public class StockEntryServiceImpl implements StockEntryService {
 	@Autowired
 	SupplierRepo supplierRepo;
 
+	@Autowired
+	@org.springframework.context.annotation.Lazy
+	com.iemr.admin.service.stockmovement.StockReportService stockReportService;
+
 	private static final Logger logger = LoggerFactory.getLogger(StockEntryServiceImpl.class);
 
 	@Override
@@ -267,6 +271,9 @@ public class StockEntryServiceImpl implements StockEntryService {
 		} catch (Exception e) {
 			logger.error("Error coccured");
 		}
+		// STOP-697 (S9.4): every stock movement is written to the stock ledger
+		stockReportService.postPhysicalStockEntry(physicalStockEntryinput.getPhyEntryID(),
+				physicalStockEntryinput.getRefNo(), physicalStockEntryinput.getCreatedBy());
 
 		return physicalStockEntryinput;
 	}
