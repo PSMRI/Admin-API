@@ -29,6 +29,9 @@ import com.iemr.admin.repo.assetmanagement.AssetUserMappingRepo;
 import com.iemr.admin.repository.store.MainStoreRepo;
 import com.iemr.admin.service.assetmanagement.AssetEntryService;
 import com.iemr.admin.service.assetmanagement.AssetManagementService;
+import com.iemr.admin.service.stockmovement.StockContext;
+import com.iemr.admin.service.stockmovement.StockException;
+import com.iemr.admin.service.stockmovement.StockSupport;
 import com.iemr.admin.utils.Constants;
 import com.iemr.admin.utils.JwtUtil;
 import com.iemr.admin.utils.mapper.OutputMapper;
@@ -61,6 +64,8 @@ public class AssetManagement {
     private MainStoreRepo mainStoreRepo;
     @Autowired
     private JwtUtil jwtUtil;
+    @Autowired
+    private StockSupport stockSupport;
 
     @Operation(summary = "Save an asset category")
     @PostMapping(value = "/save", headers = "Authorization", produces = "application/json")
@@ -69,6 +74,8 @@ public class AssetManagement {
         try {
             AssetCategory savedAssetCategory = assetManagementService.save(assetCategory);
             response.setResponse(savedAssetCategory.toString());
+        } catch (StockException e) {
+            response.setError(e.getStatusCode(), e.getMessage());
         } catch (IllegalArgumentException e) {
             response.setError(400, e.getMessage());
         } catch (DataIntegrityViolationException e) {
@@ -104,14 +111,16 @@ public class AssetManagement {
                 return response.toString();
             }
             UserMappingContext userContext = resolveUserMapping(servletRequest, request.getUsrMappingId());
-            if (!NATIONAL_STORE_MANAGER_ROLE.equals(normalizeRole(userContext.roleName))) {
-                response.setError(403, "Only the National Store Manager can enter assets");
+            if (!userContext.national) {
+                response.setError(403, "Only National users can enter assets");
                 return response.toString();
             }
             AssetEntry savedEntry = assetEntryService.save(request, userContext.userId, userContext.facilityId);
             Map<String, Object> savedEntryResponse = toAssetEntryResponse(savedEntry, userContext);
             savedEntryResponse.put("units", assetEntryService.getUnits(savedEntry.getAssetEntryId()));
             response.setResponse(OutputMapper.gsonWithoutExpose().toJson(savedEntryResponse));
+        } catch (StockException e) {
+            response.setError(e.getStatusCode(), e.getMessage());
         } catch (IllegalArgumentException e) {
             response.setError(400, e.getMessage());
         } catch (DataIntegrityViolationException e) {
@@ -135,6 +144,8 @@ public class AssetManagement {
                     .map(entry -> toAssetEntryResponse(entry, userContext))
                     .collect(Collectors.toList());
             response.setResponse(OutputMapper.gsonWithoutExpose().toJson(entries));
+        } catch (StockException e) {
+            response.setError(e.getStatusCode(), e.getMessage());
         } catch (IllegalArgumentException e) {
             response.setError(400, e.getMessage());
         } catch (Exception e) {
@@ -159,6 +170,8 @@ public class AssetManagement {
             Map<String, Object> result = toAssetEntryResponse(entry, userContext);
             result.put("units", units);
             response.setResponse(OutputMapper.gsonWithoutExpose().toJson(result));
+        } catch (StockException e) {
+            response.setError(e.getStatusCode(), e.getMessage());
         } catch (IllegalArgumentException e) {
             response.setError(400, e.getMessage());
         } catch (Exception e) {
@@ -168,59 +181,16 @@ public class AssetManagement {
         return response.toString();
     }
 
+    /**
+     * The caller's store, resolved as on the other Stock screens: an Inventory store mapping, or the
+     * admin's store at the mapped location (State / District / Block Admin; National Admin: the
+     * National store). The old lookup accepted only mappings of a service line named "Inventory"
+     * with a fixed store, so admins mapped under Stop TB got "No active Inventory work-location mapping".
+     */
     private UserMappingContext resolveUserMapping(HttpServletRequest request, Integer requestedMappingId) {
-        String jwtToken = request.getHeader(Constants.JWT_TOKEN);
-        if (jwtToken == null && request.getCookies() != null) {
-            for (Cookie cookie : request.getCookies()) {
-                if (Constants.JWT_TOKEN.equalsIgnoreCase(cookie.getName())) {
-                    jwtToken = cookie.getValue();
-                    break;
-                }
-            }
-        }
-        Claims claims = jwtToken == null ? null : jwtUtil.validateToken(jwtToken);
-        Object userIdClaim = claims == null ? null : claims.get("userId");
-        if (userIdClaim == null) {
-            throw new IllegalArgumentException("Authenticated user could not be identified");
-        }
-
-        final Integer userId;
-        try {
-            userId = Integer.valueOf(userIdClaim.toString());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Authenticated user ID is invalid");
-        }
-
-        List<V_Userservicerolemapping> mappings = assetUserMappingRepo.findActiveInventoryMappings(userId);
-        if (requestedMappingId != null) {
-            mappings = mappings.stream()
-                    .filter(mapping -> requestedMappingId.equals(mapping.getuSRMappingID()))
-                    .collect(Collectors.toList());
-        } else if (mappings.size() > 1) {
-            throw new IllegalArgumentException("usrMappingId is required when the user has multiple Inventory mappings");
-        }
-        if (mappings.isEmpty()) {
-            throw new IllegalArgumentException("No active Inventory work-location mapping was found");
-        }
-        V_Userservicerolemapping mapping = mappings.get(0);
-        if (mapping.getWorkingLocationID() == null) {
-            throw new IllegalArgumentException("The selected Inventory mapping has no store location");
-        }
-
-        final Integer facilityId;
-        try {
-            facilityId = Integer.valueOf(mapping.getWorkingLocationID());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("The selected Inventory mapping has an invalid store location");
-        }
-        M_Facility facility = mainStoreRepo.findByFacilityIDAndDeleted(facilityId, false);
-        if (facility == null) {
-            throw new IllegalArgumentException("The selected Inventory store is not active");
-        }
-
-        boolean canSeePrice = PRICE_VISIBLE_ROLES.contains(normalizeRole(mapping.getRoleName()));
-        return new UserMappingContext(userId, facilityId, facility.getFacilityName(), mapping.getRoleName(),
-                canSeePrice);
+        StockContext ctx = stockSupport.requireStore(request, requestedMappingId);
+        return new UserMappingContext(ctx.userId, ctx.storeId, ctx.storeName, ctx.roleName, ctx.canViewPrice,
+                StockContext.NATIONAL.equals(ctx.level));
     }
 
     private String normalizeRole(String roleName) {
@@ -256,14 +226,16 @@ public class AssetManagement {
         private final String facilityName;
         private final String roleName;
         private final boolean canSeePrice;
+        private final boolean national;
 
         private UserMappingContext(Integer userId, Integer facilityId, String facilityName, String roleName,
-                boolean canSeePrice) {
+                boolean canSeePrice, boolean national) {
             this.userId = userId;
             this.facilityId = facilityId;
             this.facilityName = facilityName;
             this.roleName = roleName;
             this.canSeePrice = canSeePrice;
+            this.national = national;
         }
     }
 }
