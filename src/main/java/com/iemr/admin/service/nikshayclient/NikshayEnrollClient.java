@@ -28,8 +28,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -44,7 +42,6 @@ import com.iemr.admin.service.nikshayjoblog.NikshayFailureReason;
  */
 @Service
 public class NikshayEnrollClient {
-	private static final Logger logger = LoggerFactory.getLogger(NikshayEnrollClient.class);
 
 	private static final String POSSIBLE_DUPLICATES_PATH = "/Api/Patients/GetPossibleDuplicates";
 	private static final String ADD_INDIA_TB_PATH = "/api/patients/AddIndiaTB";
@@ -183,8 +180,6 @@ public class NikshayEnrollClient {
 			throw new NikshayApiException(NikshayFailureReason.NIKSHAY_UNAVAILABLE, "ContactTracing was interrupted")
 					.withExchange(request, null);
 		}
-		logger.info("ContactTracing for index {} answered HTTP {}: {}", payload.path("Id").asText(),
-				response.statusCode(), response.body());
 		try {
 			checkContactTracing(response);
 		} catch (NikshayApiException e) {

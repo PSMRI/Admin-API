@@ -121,6 +121,9 @@ public class NikshayTransferOutService {
 	 * (whose X-ray and NAAT uploads must be finished). Failures are added to the run.
 	 */
 	public void runTransferOut(List<Long> benRegIds, int limit, NikshayPhaseRun run) {
+		if (benRegIds == null) {
+			phaseStatusService.openTransfersForFinishedTests(limit);
+		}
 		List<NikshayPhaseCandidate> candidates = findCandidates(benRegIds, limit, run);
 		for (NikshayPhaseCandidate candidate : candidates) {
 			run.getPickedBenRegIds().add(candidate.getBenRegId());
@@ -370,7 +373,6 @@ public class NikshayTransferOutService {
 		// process and moves once the designated PHI accepts it
 		String note = "Transfer initiated from " + transfer.fromPhi + " to " + phiLabel(transfer) + " for "
 				+ transfer.purpose + "; moves once the PHI accepts it";
-		logger.info("Beneficiary {}: episode {} {}", candidate.getBenRegId(), episodeId, note);
 		phaseStatusService.markDone(candidate.getBenRegId(), candidate.getBeneficiaryType(),
 				candidate.getIndexBenRegId(), NikshayPhase.TRANSFER_OUT, transfer.episode.getNikshayId(), episodeId, note);
 		// Ni-kshay's answer is kept while its format is not documented

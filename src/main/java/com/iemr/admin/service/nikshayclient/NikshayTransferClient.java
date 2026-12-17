@@ -24,8 +24,6 @@ package com.iemr.admin.service.nikshayclient;
 import java.io.IOException;
 import java.net.http.HttpResponse;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -40,7 +38,6 @@ import com.iemr.admin.service.nikshayjoblog.NikshayFailureReason;
  */
 @Service
 public class NikshayTransferClient {
-	private static final Logger logger = LoggerFactory.getLogger(NikshayTransferClient.class);
 
 	private static final String TRANSFER_PATH = "/v1/transfer";
 
@@ -67,7 +64,6 @@ public class NikshayTransferClient {
 					.withExchange(request, null);
 		}
 		String answer = NikshayEnrollClient.exchange(response);
-		logger.info("Transfer of episode {} answered {}", payload.path("episodeId").asText(), answer);
 		try {
 			checkTransfer(response);
 		} catch (NikshayApiException e) {

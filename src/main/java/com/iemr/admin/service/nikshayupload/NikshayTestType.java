@@ -25,8 +25,9 @@ import com.iemr.admin.service.nikshayjoblog.NikshayPhase;
 
 /**
  * Which test's results are uploaded to Ni-kshay: the phase its history log entries are
- * recorded under, the device whose login uploads it and the tb_diagnostic_order.order_type
- * of its results. NAAT and RIF are both uploaded by the NAAT_UPLOAD phase.
+ * recorded under, and the tb_diagnostic_order.order_type of its results. The village NAAT
+ * login sends every test, including chest X-ray. NAAT and RIF are both uploaded by the
+ * NAAT_UPLOAD phase.
  */
 public enum NikshayTestType {
 	NAAT(NikshayPhase.NAAT, "NAAT", "MTB"),

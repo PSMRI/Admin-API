@@ -204,7 +204,7 @@ public class NikshayUploadService {
 				if (summary.isEmpty()) {
 					continue;
 				}
-				if (isInvalidResult(summary)) {
+				if (isInvalidResult(summary) && !payloadBuilder(testType).mapsResult(summary)) {
 					invalidResults.put(candidate.getBenRegId(), testType + " result '" + summary
 							+ "' is an error / invalid run: not uploaded, waits for a retest");
 					continue;
@@ -340,8 +340,9 @@ public class NikshayUploadService {
 	}
 
 	private static boolean orderTypeOf(List<NikshayTestType> testTypes, String orderType) {
+		String type = "MTB_PLUS".equals(orderType) ? "MTB" : orderType;
 		for (NikshayTestType testType : testTypes) {
-			if (testType.getOrderType().equals(orderType)) {
+			if (testType.getOrderType().equals(type)) {
 				return true;
 			}
 		}
@@ -399,7 +400,8 @@ public class NikshayUploadService {
 		}
 	}
 
-	// An error / invalid run, e.g. NAAT "Error-2" or X-ray "AI Invalid Result" (BRD mapping table)
+	// An error / invalid run that this test type cannot send, e.g. NAAT "Error-2" or X-ray
+	// "AI Invalid Result". MTB "Error", "Invalid" and "DNA extraction error" are mapped and sent.
 	private static boolean isInvalidResult(String summary) {
 		String normalized = normalizeName(summary);
 		return normalized.startsWith("error") || normalized.contains("invalid");
@@ -442,9 +444,10 @@ public class NikshayUploadService {
 		}
 		Set<Integer> undecryptableVillages = new HashSet<>();
 		Set<Integer> duplicateVillages = new HashSet<>();
+		// Enrolment, sputum, chest X-ray and transfer all use the village's NAAT login.
 		Map<Integer, NikshayDeviceCredentialDTO> credentialsByVillage = credentialService.findCredentials(
 				inNikshayVillage.stream().map(NikshayTestResult::getVillageId).collect(Collectors.toList()),
-				testType.getDeviceName(), undecryptableVillages, duplicateVillages);
+				NikshayTestType.NAAT.getDeviceName(), undecryptableVillages, duplicateVillages);
 		return groupByVillage(inNikshayVillage, testType, credentialsByVillage, undecryptableVillages,
 				duplicateVillages, ctx, logEntries);
 	}
@@ -471,13 +474,13 @@ public class NikshayUploadService {
 						undecryptable || duplicate ? NikshayFailureReason.DEVICE_CONFIGURATION_MISSING
 								: NikshayFailureReason.VILLAGE_MISSING,
 						duplicate
-								? "More than one active " + testType + " device is mapped to village '"
+								? "More than one active NAAT device is mapped to village '"
 										+ result.getVillage() + "' (" + villageId
 										+ "). One device of this type is allowed per village; the same device may be mapped to other villages"
 								: undecryptable
-										? "The " + testType + " device password for village " + villageId
+										? "The NAAT device password for village " + villageId
 												+ " could not be decrypted"
-										: "No active " + testType + " device is mapped to village '"
+										: "No active NAAT device is mapped to village '"
 												+ result.getVillage() + "' (" + villageId + ")"));
 				continue;
 			}
@@ -491,15 +494,12 @@ public class NikshayUploadService {
 	}
 
 	/**
-	 * Null when the result's village ID is a Ni-kshay village ID, i.e. the village name
-	 * saved at registration matches m_nikshay_village's name for that ID; otherwise the
-	 * reason it isn't. Stop TB registrations before the 2026-07-28 fix saved AMRIT village
-	 * IDs, whose numbers can belong to a different Ni-kshay village; using them would pick
-	 * the wrong device and send the result under the wrong village.
+	 * Null when the result's village ID is a Ni-kshay village ID. NAAT and X-ray both use
+	 * i_beneficiaryaddress.PermVillageId, the same village enrolment uses.
 	 */
 	private String villageProblem(NikshayTestResult result) {
 		if (result.getVillageId() == null) {
-			return "The beneficiary has no current village";
+			return "The beneficiary has no permanent address village";
 		}
 		if (result.getNikshayVillageName() == null) {
 			return "Village '" + result.getVillage() + "' (" + result.getVillageId()
