@@ -216,15 +216,16 @@ public class IndentLookupDao {
 	}
 
 	/**
-	 * STOP-669: " OR item a is an "All States" item of the same provider and service as one of
-	 * :psm", or "" before the column exists. a = the m_item alias.
+	 * STOP-669: " OR item a is an "All States" item of the same service line (ServiceID) as one of
+	 * :psm, in any state", or "" before the column exists. a = the m_item alias. Each state has its
+	 * own service provider (UAT: Stop TB Assam and Chhattisgarh), so the provider is not compared.
 	 */
 	String allStatesOr(String a) {
 		if (!hasAllStatesColumn()) {
 			return "";
 		}
 		return " OR (" + a + ".IsAllStates = 1 AND EXISTS (SELECT 1 FROM m_providerservicemapping ap "
-				+ "JOIN m_providerservicemapping mp ON mp.ServiceID = ap.ServiceID AND mp.ServiceProviderID = ap.ServiceProviderID "
+				+ "JOIN m_providerservicemapping mp ON mp.ServiceID = ap.ServiceID "
 				+ "WHERE ap.ProviderServiceMapID = " + a + ".ProviderServiceMapID AND mp.ProviderServiceMapID IN (:psm)))";
 	}
 
