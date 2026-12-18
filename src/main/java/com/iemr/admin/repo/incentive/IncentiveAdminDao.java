@@ -61,6 +61,8 @@ public class IncentiveAdminDao {
 		public Boolean hasDoc;
 		/** ASHA name / user name / employee id, beneficiary id or activity name. */
 		public String search;
+		/** ASHA name (first / last / full name) or user name only. */
+		public String ashaName;
 	}
 
 	private static final String ROLE_ACTIVE = "v.UserServciceRoleDeleted = 0";
@@ -118,6 +120,48 @@ public class IncentiveAdminDao {
 				"description", "groupName", "groupCategoryName", "paymentParameter", "rate", "stateCode",
 				"districtCode", "fmrCode", "fmrCodeOld", "stateActivityCode", "isDefaultActivity", "isDeleted",
 				"createdDate", "createdBy", "updatedDate", "updatedBy", "recordCount", "totalAmount");
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* SSD activity code */
+	/* ------------------------------------------------------------------ */
+
+	/** Active (not deleted) activities of a state, for matching against the SSD activity list. */
+	@SuppressWarnings("unchecked")
+	public List<Map<String, Object>> activeMasterOfState(Integer stateCode) {
+		return rows(em.createNativeQuery("SELECT a.id, a.activity_name, a.activity_description, a.group_name, "
+				+ "a.rate_per_activity, a.state_activity_code FROM db_iemr.m_incentive_activity a "
+				+ "WHERE a.state_code = :stateCode AND (a.is_deleted IS NULL OR a.is_deleted = 0) ORDER BY a.id")
+				.setParameter("stateCode", stateCode).getResultList(), "id", "activityName", "description",
+				"groupName", "rate", "stateActivityCode");
+	}
+
+	/** Sets state_activity_code (the SSD activity id) of one activity; returns rows updated. */
+	public int updateSsdCode(Long activityId, Integer ssdCode, String updatedBy) {
+		return em.createNativeQuery("UPDATE db_iemr.m_incentive_activity SET state_activity_code = :code, "
+				+ "updated_by = :by, updated_date = NOW() WHERE id = :id").setParameter("code", ssdCode)
+				.setParameter("by", updatedBy).setParameter("id", activityId).executeUpdate();
+	}
+
+	/** True when an activity of this name and group is already in the state's master (not deleted). */
+	public boolean activityExists(String name, String group, Integer stateCode) {
+		Object n = em.createNativeQuery("SELECT COUNT(*) FROM db_iemr.m_incentive_activity WHERE activity_name = :name "
+				+ "AND group_name = :grp AND state_code = :stateCode AND (is_deleted IS NULL OR is_deleted = 0)")
+				.setParameter("name", name).setParameter("grp", group).setParameter("stateCode", stateCode)
+				.getSingleResult();
+		return n != null && ((Number) n).longValue() > 0;
+	}
+
+	/** Adds an activity from the SSD list to m_incentive_activity. */
+	public int insertActivity(String name, String description, String paymentParameter, Integer rate,
+			Integer stateCode, String group, Integer ssdCode, String createdBy) {
+		return em.createNativeQuery("INSERT INTO db_iemr.m_incentive_activity (activity_name, activity_description, "
+				+ "payment_parameter, rate_per_activity, state_code, group_name, state_activity_code, is_deleted, "
+				+ "is_default_activity, created_date, created_by, updated_date, updated_by) VALUES (:name, :descr, "
+				+ ":param, :rate, :stateCode, :grp, :code, 0, 0, NOW(), :by, NOW(), :by)")
+				.setParameter("name", name).setParameter("descr", description).setParameter("param", paymentParameter)
+				.setParameter("rate", rate).setParameter("stateCode", stateCode).setParameter("grp", group)
+				.setParameter("code", ssdCode).setParameter("by", createdBy).executeUpdate();
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -328,6 +372,11 @@ public class IncentiveAdminDao {
 			w.append(" AND (u.FirstName LIKE :q OR u.LastName LIKE :q OR u.UserName LIKE :q OR u.EmployeeID LIKE :q "
 					+ "OR a.activity_name LIKE :q OR CAST(r.ben_id AS CHAR) LIKE :q OR r.name LIKE :q)");
 			params.put("q", like(f.search));
+		}
+		if (notBlank(f.ashaName)) {
+			w.append(" AND (u.FirstName LIKE :ashaName OR u.LastName LIKE :ashaName OR u.UserName LIKE :ashaName "
+					+ "OR CONCAT(COALESCE(u.FirstName, ''), ' ', COALESCE(u.LastName, '')) LIKE :ashaName)");
+			params.put("ashaName", like(f.ashaName));
 		}
 		return w.toString();
 	}
