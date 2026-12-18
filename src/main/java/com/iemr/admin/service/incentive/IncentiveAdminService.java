@@ -148,6 +148,7 @@ public class IncentiveAdminService {
 		f.claimed = bool(p, "isClaimed");
 		f.hasDoc = bool(p, "hasDoc");
 		f.search = text(p, "search");
+		f.ashaName = text(p, "ashaName");
 		return f;
 	}
 
