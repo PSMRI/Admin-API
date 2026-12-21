@@ -91,8 +91,6 @@ public class NoticeMessageView {
 
 	private String textHash;
 
-	private Boolean machineTranslated;
-
 	private String modifiedBy;
 
 	private Timestamp lastModDate;

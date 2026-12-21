@@ -161,8 +161,7 @@ public class ConsentNoticeServiceImpl implements ConsentNoticeService {
 			return null;
 		}
 		return new LangStatus(has(t.getBody()), has(t.getDeclaration()), has(t.getRepresentativeDeclaration()),
-				has(t.getAudioRef()), has(t.getDeclarationAudioRef()), has(t.getRepresentativeDeclarationAudioRef()),
-				Boolean.TRUE.equals(t.getMachineTranslated()));
+				has(t.getAudioRef()), has(t.getDeclarationAudioRef()), has(t.getRepresentativeDeclarationAudioRef()));
 	}
 
 	private static VersionView versionView(ConsentNotice notice) {

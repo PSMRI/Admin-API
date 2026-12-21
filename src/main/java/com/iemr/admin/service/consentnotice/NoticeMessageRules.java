@@ -119,8 +119,6 @@ final class NoticeMessageRules {
 		row.setDeclaration(trimToNull(r.getDeclaration()));
 		row.setRepresentativeDeclaration(trimToNull(r.getRepresentativeDeclaration()));
 		row.setHelplineScript(trimToNull(r.getHelplineScript()));
-		row.setMachineTranslated(false);
-		row.setSourceVersion(null);
 		NoticeTextHash.apply(row);
 		return row;
 	}
@@ -152,7 +150,6 @@ final class NoticeMessageRules {
 			v.setDeclarationAudioSha256(t.getDeclarationAudioSha256());
 			v.setRepresentativeDeclarationAudioSha256(t.getRepresentativeDeclarationAudioSha256());
 			v.setTextHash(t.getTextHash());
-			v.setMachineTranslated(Boolean.TRUE.equals(t.getMachineTranslated()));
 			v.setModifiedBy(t.getModifiedBy() == null ? t.getCreatedBy() : t.getModifiedBy());
 			v.setLastModDate(t.getLastModDate());
 		}

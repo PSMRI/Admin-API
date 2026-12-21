@@ -118,11 +118,6 @@ public class ConsentNoticeTranslation {
 	@Column(name = "RepresentativeDeclaration")
 	private String representativeDeclaration;
 
-	@Column(name = "MachineTranslated", nullable = false)
-	private Boolean machineTranslated = false;
-
-	@Column(name = "SourceVersion")
-	private Integer sourceVersion;
 
 	@Column(name = "CreatedBy", nullable = false, updatable = false)
 	private String createdBy;

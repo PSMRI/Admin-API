@@ -89,7 +89,5 @@ public class NoticeMessagesView {
 		private Boolean hasDeclarationAudio;
 
 		private Boolean hasGuardianAudio;
-
-		private Boolean machineTranslated;
 	}
 }

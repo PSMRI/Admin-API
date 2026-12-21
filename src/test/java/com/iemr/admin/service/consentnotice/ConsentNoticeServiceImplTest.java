@@ -137,7 +137,6 @@ class ConsentNoticeServiceImplTest {
 		ConsentNoticeTranslation draftHi = row(DRAFT_ID, "hi");
 		draftHi.setDeclaration(null);
 		ConsentNoticeTranslation publishedHi = row(PUBLISHED_ID, "hi");
-		publishedHi.setMachineTranslated(true);
 		when(translationRepository.findByNoticeVersionIdInAndDeletedFalse(List.of(DRAFT_ID, PUBLISHED_ID)))
 				.thenReturn(List.of(draftEn, draftHi, publishedHi));
 
@@ -152,12 +151,10 @@ class ConsentNoticeServiceImplTest {
 		assertTrue(en.getDraft().getHasMessage() && en.getDraft().getHasGuardianMessage()
 				&& en.getDraft().getHasMessageAudio() && en.getDraft().getHasDeclarationAudio()
 				&& en.getDraft().getHasGuardianAudio());
-		assertFalse(en.getDraft().getMachineTranslated());
 		assertNull(en.getPublished());
 		LanguageStatusView hi = view.getLanguages().get(1);
 		assertFalse(hi.getDraft().getHasDeclaration());
 		assertFalse(hi.getDraft().getHasMessageAudio());
-		assertTrue(hi.getPublished().getMachineTranslated());
 		assertEquals("Hindi", hi.getLanguageName());
 		LanguageStatusView ur = view.getLanguages().get(2);
 		assertNull(ur.getDraft());
@@ -249,7 +246,6 @@ class ConsentNoticeServiceImplTest {
 		assertEquals("b", view.getDeclarationAudioRef());
 		assertEquals("c", view.getRepresentativeDeclarationAudioRef());
 		assertEquals("hash", view.getTextHash());
-		assertFalse(view.getMachineTranslated());
 		assertEquals("editor", view.getModifiedBy());
 	}
 
@@ -266,7 +262,6 @@ class ConsentNoticeServiceImplTest {
 		assertEquals("PUBLISHED", view.getVersion());
 		assertEquals("Urdu", view.getLanguageName());
 		assertNull(view.getBody());
-		assertNull(view.getMachineTranslated());
 	}
 
 	@Test
@@ -315,7 +310,6 @@ class ConsentNoticeServiceImplTest {
 		assertNull(saved.getRetention());
 		assertEquals("Script", saved.getHelplineScript());
 		assertEquals("admin", saved.getCreatedBy());
-		assertFalse(saved.getMachineTranslated());
 		assertEquals(2, saved.getTextHashVersion());
 		assertEquals(NoticeTextHash.sha256Hex("Hindi body\nItems\nHindi declaration".getBytes()), saved.getTextHash());
 		assertEquals("DRAFT", view.getVersion());
@@ -327,8 +321,6 @@ class ConsentNoticeServiceImplTest {
 		ConsentNoticeTranslation english = row(DRAFT_ID, "en");
 		english.setRepresentativeDeclaration("Guardian");
 		ConsentNoticeTranslation hindi = row(DRAFT_ID, "hi");
-		hindi.setMachineTranslated(true);
-		hindi.setSourceVersion(1);
 		hindi.setAudioRef("11/hi-message-abc.mp3");
 		NoticeFixtures.stubRows(translationRepository, english, hindi);
 		ConsentNoticeRequest r = message("hi");
@@ -338,8 +330,6 @@ class ConsentNoticeServiceImplTest {
 
 		assertEquals("admin", hindi.getModifiedBy());
 		assertEquals("seed", hindi.getCreatedBy());
-		assertFalse(hindi.getMachineTranslated());
-		assertNull(hindi.getSourceVersion());
 		assertEquals("Hindi guardian", hindi.getRepresentativeDeclaration());
 		assertEquals("11/hi-message-abc.mp3", hindi.getAudioRef());
 	}
