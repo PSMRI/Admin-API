@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -52,6 +53,9 @@ class ConsentPurposeServiceImplTest {
 
 	@Mock
 	private ConsentPurposeServiceLineRepository serviceLineRepository;
+
+	@Mock
+	private ConsentPurposeTranslationService translationService;
 
 	@InjectMocks
 	private ConsentPurposeServiceImpl service;
@@ -277,6 +281,42 @@ class ConsentPurposeServiceImplTest {
 		assertEquals("editor", view.getCreatedBy());
 		verify(purposeRepository).deactivateOtherVersions("P-TELE", 3, "editor");
 		assertTrue(savedLines().isEmpty());
+		verify(translationService, never()).copyTranslations(any(), any(), anyString());
+	}
+
+	@Test
+	void aNewVersionWithTheSameNameAndDescriptionKeepsTheTranslations() {
+		ConsentPurpose v2 = stored("P-TELE", 2, true);
+		v2.setPurposeId(42L);
+		when(purposeRepository.findFirstByPurposeCodeAndDeletedFalseOrderByVersionDesc("P-TELE"))
+				.thenReturn(Optional.of(v2));
+		when(serviceLineRepository.findByPurposeCode("P-TELE")).thenReturn(List.of());
+		ConsentPurposeRequest r = request("P-TELE", TM);
+		r.setVersion(2);
+		r.setName(" Teleconsultation ");
+		r.setValidityDays(180);
+
+		ConsentPurposeView view = service.updatePurpose(r);
+
+		assertEquals(3, view.getVersion());
+		ArgumentCaptor<ConsentPurpose> to = ArgumentCaptor.forClass(ConsentPurpose.class);
+		verify(translationService).copyTranslations(eq(42L), to.capture(),
+				eq("editor"));
+		assertEquals(3, to.getValue().getVersion());
+	}
+
+	@Test
+	void aChangedDescriptionDoesNotKeepTheTranslations() {
+		when(purposeRepository.findFirstByPurposeCodeAndDeletedFalseOrderByVersionDesc("P-TELE"))
+				.thenReturn(Optional.of(stored("P-TELE", 2, true)));
+		when(serviceLineRepository.findByPurposeCode("P-TELE")).thenReturn(List.of());
+		ConsentPurposeRequest r = request("P-TELE", TM);
+		r.setVersion(2);
+		r.setDescription("Video only");
+
+		service.updatePurpose(r);
+
+		verify(translationService, never()).copyTranslations(any(), any(), anyString());
 	}
 
 	@Test

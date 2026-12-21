@@ -38,8 +38,10 @@ import com.google.gson.LongSerializationPolicy;
 
 import com.iemr.admin.data.consentpurpose.ConsentPurposeActionRequest;
 import com.iemr.admin.data.consentpurpose.ConsentPurposeRequest;
+import com.iemr.admin.data.consentpurpose.ConsentPurposeTranslationRequest;
 import com.iemr.admin.service.consentpurpose.ConsentPurposeException;
 import com.iemr.admin.service.consentpurpose.ConsentPurposeService;
+import com.iemr.admin.service.consentpurpose.ConsentPurposeTranslationService;
 import com.iemr.admin.utils.mapper.InputMapper;
 import com.iemr.admin.utils.response.OutputResponse;
 
@@ -47,7 +49,8 @@ import io.swagger.v3.oas.annotations.Operation;
 
 /**
  * Consent purpose master for Admin-UI (Consent-API spec 015): save all, update, get and activate/deactivate the
- * purposes stored in {@code db_identity.cm_purpose}, with the service lines each applies to. A refused request
+ * purposes stored in {@code db_identity.cm_purpose}, with the service lines each applies to, and their names and
+ * descriptions in the other consent languages (spec 018). A refused request
  * answers status 5000 with the reason in {@code errorMessage}.
  */
 @RestController
@@ -62,8 +65,12 @@ public class ConsentPurposeController {
 
 	private final ConsentPurposeService purposeService;
 
-	public ConsentPurposeController(ConsentPurposeService purposeService) {
+	private final ConsentPurposeTranslationService translationService;
+
+	public ConsentPurposeController(ConsentPurposeService purposeService,
+			ConsentPurposeTranslationService translationService) {
 		this.purposeService = purposeService;
+		this.translationService = translationService;
 	}
 
 	@Operation(summary = "Save new consent purposes (all or none), each with its service lines")
@@ -126,6 +133,37 @@ public class ConsentPurposeController {
 					purposeService.setActive(action.getPurposeCode(), action.getActive(), action.getModifiedBy())));
 		} catch (Exception e) {
 			fail(response, "activatePurpose", e);
+		}
+		return response.toString();
+	}
+
+	@Operation(summary = "Get the name and description of the latest version of a purpose in each other language")
+	@RequestMapping(value = "/getTranslations", headers = "Authorization", method = RequestMethod.POST,
+			produces = MediaType.APPLICATION_JSON)
+	public String getTranslations(@RequestBody(required = false) String request) {
+		OutputResponse response = new OutputResponse();
+		try {
+			ConsentPurposeTranslationRequest body = request == null ? null
+					: InputMapper.gson().fromJson(request, ConsentPurposeTranslationRequest.class);
+			response.setResponse(
+					OUT.toJson(translationService.getTranslations(body == null ? null : body.getPurposeCode())));
+		} catch (Exception e) {
+			fail(response, "getTranslations", e);
+		}
+		return response.toString();
+	}
+
+	@Operation(summary = "Save the name and description of the latest version of a purpose in other languages")
+	@RequestMapping(value = "/saveTranslations", headers = "Authorization", method = RequestMethod.POST,
+			produces = MediaType.APPLICATION_JSON)
+	public String saveTranslations(@RequestBody(required = false) String request) {
+		OutputResponse response = new OutputResponse();
+		try {
+			ConsentPurposeTranslationRequest body = request == null ? null
+					: InputMapper.gson().fromJson(request, ConsentPurposeTranslationRequest.class);
+			response.setResponse(OUT.toJson(translationService.saveTranslations(body)));
+		} catch (Exception e) {
+			fail(response, "saveTranslations", e);
 		}
 		return response.toString();
 	}

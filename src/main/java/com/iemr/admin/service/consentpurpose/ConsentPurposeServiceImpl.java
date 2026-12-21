@@ -48,7 +48,8 @@ import com.iemr.admin.repository.consentpurpose.ConsentPurposeServiceLineReposit
 /**
  * Consent purposes in {@code db_identity.cm_purpose}, versioned: the code never changes, a change to any other field
  * adds a version, and only the newest version of a code is active (Consent-API reads the latest active version).
- * Service lines are mapped per code in {@code cm_purpose_serviceline}. Each call is one transaction: a refused
+ * Service lines are mapped per code in {@code cm_purpose_serviceline}. A new version keeps the translations of the
+ * previous one when its name and description did not change (spec 018). Each call is one transaction: a refused
  * request saves nothing.
  */
 @Service
@@ -70,10 +71,14 @@ public class ConsentPurposeServiceImpl implements ConsentPurposeService {
 
 	private final ConsentPurposeServiceLineRepository serviceLineRepository;
 
+	private final ConsentPurposeTranslationService translationService;
+
 	public ConsentPurposeServiceImpl(ConsentPurposeRepository purposeRepository,
-			ConsentPurposeServiceLineRepository serviceLineRepository) {
+			ConsentPurposeServiceLineRepository serviceLineRepository,
+			ConsentPurposeTranslationService translationService) {
 		this.purposeRepository = purposeRepository;
 		this.serviceLineRepository = serviceLineRepository;
+		this.translationService = translationService;
 	}
 
 	@Override
@@ -146,6 +151,9 @@ public class ConsentPurposeServiceImpl implements ConsentPurposeService {
 		if (fieldsChanged(latest, request)) {
 			current = purposeRepository.save(newVersion(code, latest.getVersion() + 1, request, latest.getActive(), user));
 			purposeRepository.deactivateOtherVersions(code, current.getVersion(), user);
+			if (sameText(latest, request)) {
+				translationService.copyTranslations(latest.getPurposeId(), current, user);
+			}
 		}
 		return view(current, replaceServiceLines(code, names, user));
 	}
@@ -192,7 +200,7 @@ public class ConsentPurposeServiceImpl implements ConsentPurposeService {
 				.orElseThrow(() -> new ConsentPurposeException("Purpose " + code + " does not exist"));
 	}
 
-	private static String validCode(String code) {
+	static String validCode(String code) {
 		if (code == null || !CODE.matcher(code.trim()).matches()) {
 			throw new ConsentPurposeException(
 					"purposeCode is required: 1 to 20 letters, digits or _ . : - (for example P-TELE)");
@@ -223,7 +231,7 @@ public class ConsentPurposeServiceImpl implements ConsentPurposeService {
 		}
 	}
 
-	private static String requireUser(String user, String field) {
+	static String requireUser(String user, String field) {
 		if (isBlank(user) || user.trim().length() > USER_MAX) {
 			throw new ConsentPurposeException(field + " is required, at most " + USER_MAX + " characters");
 		}
@@ -259,6 +267,12 @@ public class ConsentPurposeServiceImpl implements ConsentPurposeService {
 				|| !Objects.equals(latest.getMandatory(), request.getIsMandatory())
 				|| !Objects.equals(latest.getWithdrawable(), request.getIsWithdrawable())
 				|| !Objects.equals(latest.getValidityDays(), request.getValidityDays());
+	}
+
+	/** Name and description unchanged: the translations of the previous version still apply (spec 018). */
+	private static boolean sameText(ConsentPurpose latest, ConsentPurposeRequest request) {
+		return Objects.equals(latest.getName(), request.getName().trim())
+				&& Objects.equals(latest.getDescription(), trimToNull(request.getDescription()));
 	}
 
 	private static ConsentPurpose newVersion(String code, int version, ConsentPurposeRequest request, Boolean active,

@@ -48,6 +48,9 @@ public interface ConsentPurposeRepository extends JpaRepository<ConsentPurpose, 
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	Optional<ConsentPurpose> findFirstByPurposeCodeAndDeletedFalseOrderByVersionDesc(String purposeCode);
 
+	/** The latest version of a code, not locked (for reads). */
+	Optional<ConsentPurpose> findTopByPurposeCodeAndDeletedFalseOrderByVersionDesc(String purposeCode);
+
 	/** The latest version of every code. */
 	@Query("select p from ConsentPurpose p where p.deleted = false and p.version = (select max(q.version) "
 			+ "from ConsentPurpose q where q.purposeCode = p.purposeCode and q.deleted = false)")
