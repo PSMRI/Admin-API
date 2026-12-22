@@ -1136,34 +1136,47 @@ public class InventoryReportsService {
 		return t;
 	}
 
-	/** Bulk uploads from the audit trail (S9.3): rows added, rejected and the uploader. */
+	/**
+	 * Bulk uploads from the audit trail (S9.3): user bulk registrations (rows added, rejected and the
+	 * uploader) and the receipt Excel uploads of Stock > Receipt (logged as STOCK_DOCUMENT / RECEIPT_UPLOAD),
+	 * newest first, limited to the viewer's location as the audit log is.
+	 */
 	ReportTable bulkUploadLog(StockContext ctx, Map<String, String> f) {
 		ReportTable t = new ReportTable("bulkUploadLog", "Bulk Upload Log");
 		t.col("auditID", "Log ID", 7).col("date", "Date", 16).col("uploadType", "Upload", 16).col("uploadedBy", "Uploaded By", 14)
 				.col("rowsInFile", "Rows in File", 7).col("rowsAdded", "Rows Added", 7).col("rowsRejected", "Rows Rejected", 7)
 				.col("fileName", "File", 16).col("hasFile", "File Kept", 6);
-		Map<String, String> af = new HashMap<>();
-		af.put("pageSize", "500");
-		for (String k : new String[] { "fromDate", "toDate", "userName" }) {
-			if (!blank(f.get(k))) {
-				af.put(k, f.get(k));
+		List<Map<String, Object>> found = new ArrayList<>();
+		found.addAll(auditRows(ctx, f, "USER_BULK_UPLOAD"));
+		List<Integer> documentIds = new ArrayList<>();
+		for (Map<String, Object> a : auditRows(ctx, f, "STOCK_DOCUMENT")) {
+			if ("UPLOAD".equals(a.get("action")) && "RECEIPT_UPLOAD".equals(String.valueOf(a.get("newValue")))) {
+				found.add(a);
+				if (a.get("entityID") != null) {
+					documentIds.add(toInt(a.get("entityID")));
+				}
 			}
 		}
-		int page = 1;
-		while (true) {
-			af.put("pageNo", String.valueOf(page));
-			af.put("entityType", "USER_BULK_UPLOAD");
-			@SuppressWarnings("unchecked")
-			List<Map<String, Object>> rows = (List<Map<String, Object>>) audit.list(ctx, af).get("rows");
-			for (Map<String, Object> a : rows) {
-				Map<String, Object> m = new LinkedHashMap<>();
-				m.put("auditID", a.get("auditID"));
-				m.put("date", a.get("createdDate"));
-				m.put("uploadType", a.get("entityType"));
-				m.put("uploadedBy", a.get("createdBy"));
-				Integer total = null;
-				Integer added = null;
-				Integer rejected = null;
+		Map<Integer, String> documentNames = new HashMap<>();
+		if (!documentIds.isEmpty()) {
+			for (Object r : em.createNativeQuery("SELECT DocumentID, FileName FROM t_stock_document WHERE DocumentID IN (:ids)")
+					.setParameter("ids", documentIds).getResultList()) {
+				Object[] l = (Object[]) r;
+				documentNames.put(toInt(l[0]), (String) l[1]);
+			}
+		}
+		found.sort((x, y) -> Integer.compare(toIntOrZero(y.get("auditID")), toIntOrZero(x.get("auditID"))));
+		for (Map<String, Object> a : found) {
+			boolean receipt = "STOCK_DOCUMENT".equals(a.get("entityType"));
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("auditID", a.get("auditID"));
+			m.put("date", a.get("createdDate"));
+			m.put("uploadType", receipt ? "Receipt Excel upload" : "User bulk upload");
+			m.put("uploadedBy", a.get("createdBy"));
+			Integer total = null;
+			Integer added = null;
+			Integer rejected = null;
+			if (!receipt) {
 				try {
 					JsonObject nv = JsonParser.parseString(String.valueOf(a.get("newValue"))).getAsJsonObject();
 					total = nv.has("records") ? nv.get("records").getAsInt() : null;
@@ -1172,19 +1185,39 @@ public class InventoryReportsService {
 				} catch (RuntimeException e) {
 					// older entry without counts
 				}
-				m.put("rowsInFile", total);
-				m.put("rowsAdded", added);
-				m.put("rowsRejected", rejected);
-				m.put("fileName", a.get("fileName"));
-				m.put("hasFile", a.get("hasFile"));
-				t.rows.add(m);
 			}
-			if (rows.size() < 500 || page >= 100) {
-				break;
-			}
-			page++;
+			m.put("rowsInFile", total);
+			m.put("rowsAdded", added);
+			m.put("rowsRejected", rejected);
+			// a receipt file is kept with its receipt (Stock > Receipt), not in the audit log's file store
+			m.put("fileName", receipt ? documentNames.get(toInt(a.get("entityID"))) : a.get("fileName"));
+			m.put("hasFile", receipt ? Boolean.FALSE : a.get("hasFile"));
+			t.rows.add(m);
 		}
 		return t;
+	}
+
+	/** Audit rows of one entity type for the report's dates and user name, all pages (at most 50,000). */
+	@SuppressWarnings("unchecked")
+	private List<Map<String, Object>> auditRows(StockContext ctx, Map<String, String> f, String entityType) {
+		Map<String, String> af = new HashMap<>();
+		af.put("pageSize", "500");
+		for (String k : new String[] { "fromDate", "toDate", "userName" }) {
+			if (!blank(f.get(k))) {
+				af.put(k, f.get(k));
+			}
+		}
+		af.put("entityType", entityType);
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (int page = 1; page <= 100; page++) {
+			af.put("pageNo", String.valueOf(page));
+			List<Map<String, Object>> rows = (List<Map<String, Object>>) audit.list(ctx, af).get("rows");
+			out.addAll(rows);
+			if (rows.size() < 500) {
+				break;
+			}
+		}
+		return out;
 	}
 
 	/* ================================================================== */
