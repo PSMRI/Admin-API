@@ -253,7 +253,8 @@ public class InventoryReportsService {
 				.col("opening", "Opening", 8).col("openingBalance", "Opening Balance Entry", 8)
 				.col("received", "Received", 8).col("localPurchase", "Local Purchase", 8)
 				.col("transferredOut", "Transferred Out", 8).col("issuedToCamps", "Issued to Camps", 8)
-				.col("damagedExpired", "Damaged / Expired", 8).col("closing", "Closing", 8);
+				.col("damagedExpired", "Damaged / Expired", 8).col("madeInactive", "Made Inactive", 8)
+				.col("closing", "Closing", 8);
 		Map<Integer, Store> stores = scope(ctx, f);
 		if (stores.isEmpty()) {
 			return t;
@@ -272,7 +273,9 @@ public class InventoryReportsService {
 				+ String.format(out, "ADJUSTMENT") + " - " + String.format(in, "ADJUSTMENT_REVERSAL") + ", "
 				+ "SUM(CASE WHEN l.CreatedDate >= :s THEN l.InQty - l.OutQty ELSE 0 END), "
 				+ "SUM(CASE WHEN l.CreatedDate >= :s AND l.MovementType IN (" + OPENING_TYPES + ") THEN l.InQty - l.OutQty "
-				+ "ELSE 0 END) "
+				+ "ELSE 0 END), "
+				// national stock made inactive, net of what was made active again
+				+ String.format(out, "STOCK_INACTIVE") + " - " + String.format(in, "STOCK_ACTIVE") + " "
 				+ "FROM t_stock_ledger l JOIN m_item i ON i.ItemID = l.ItemID "
 				+ "WHERE l.FacilityID IN (:stores) AND l.CreatedDate < :e" + itemClassSql(f, "i")
 				+ " GROUP BY l.FacilityID, l.ItemID, i.ItemCode, i.ItemName, i.IsMedical")
@@ -293,6 +296,7 @@ public class InventoryReportsService {
 			m.put("transferredOut", toIntOrZero(l[8]));
 			m.put("issuedToCamps", toIntOrZero(l[9]));
 			m.put("damagedExpired", toIntOrZero(l[10]));
+			m.put("madeInactive", toIntOrZero(l[13]));
 			m.put("closing", opening + toIntOrZero(l[11]));
 			t.rows.add(m);
 		}
