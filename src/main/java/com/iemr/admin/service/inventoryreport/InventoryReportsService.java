@@ -40,12 +40,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.iemr.admin.service.indent.IndentAccess;
 import com.iemr.admin.service.inventoryaudit.InventoryAuditService;
 import com.iemr.admin.service.stockmovement.StockContext;
 import com.iemr.admin.service.stockmovement.StockException;
@@ -77,6 +79,10 @@ public class InventoryReportsService {
 
 	@Value("${inventory.indent.service-line:Inventory}")
 	private String inventoryServiceLine;
+
+	/** Resolves the store of a Provider Admin (admin level + location), as the stock screens do. */
+	@Autowired(required = false)
+	private IndentAccess indentAccess;
 
 	public InventoryReportsService(StockSupport support, InventoryAuditService audit) {
 		this.support = support;
@@ -1139,8 +1145,81 @@ public class InventoryReportsService {
 			m.put("status", status);
 			t.rows.add(m);
 		}
+		if (blank(wantStatus) || "Active".equalsIgnoreCase(wantStatus)) {
+			addAdminStoreUsers(ctx, f, t);
+		}
+		sortRows(t, "userName", "role");
 		return t;
 	}
+
+	/**
+	 * Provider Admins (Provider Admin - Provider Mapping, role 11) have no store on the mapping:
+	 * their store is the facility at their admin level and location (see IndentAccess.resolveAdminStores),
+	 * which is how they use every stock screen. Listed when that store is in the viewer's scope and
+	 * matches the state / level filters; role filters match the admin type (e.g. "State Admin").
+	 */
+	@SuppressWarnings("unchecked")
+	private void addAdminStoreUsers(StockContext ctx, Map<String, String> f, ReportTable t) {
+		if (indentAccess == null) {
+			return;
+		}
+		Integer roleId = intParam(f, "roleID");
+		if (roleId != null && roleId != PROVIDER_ADMIN_ROLE_ID) {
+			return;
+		}
+		String wantRole = blank(f.get("role")) ? null : f.get("role").trim();
+		Map<Integer, Store> stores = scope(ctx, f);
+		if (stores.isEmpty()) {
+			return;
+		}
+		List<Object[]> admins = em.createNativeQuery("SELECT DISTINCT usr.UserID, u.UserName, "
+				+ "TRIM(CONCAT(COALESCE(u.FirstName, ''), ' ', COALESCE(u.LastName, ''))), usr.USRMappingID, sm.ServiceName "
+				+ "FROM m_UserServiceRoleMapping usr JOIN m_user u ON u.UserID = usr.UserID "
+				+ "JOIN m_providerservicemapping psm ON psm.ProviderServiceMapID = usr.ProviderServiceMapID "
+				+ "JOIN m_servicemaster sm ON sm.ServiceID = psm.ServiceID "
+				+ "WHERE usr.RoleID = :role AND usr.FacilityID IS NULL AND usr.Deleted = 0 "
+				+ "AND (u.Deleted IS NULL OR u.Deleted = 0) ORDER BY usr.UserID, usr.USRMappingID")
+				.setParameter("role", PROVIDER_ADMIN_ROLE_ID).setMaxResults(MAX_ROWS).getResultList();
+		Map<Integer, Object[]> user = new LinkedHashMap<>();
+		Map<Integer, String> serviceOfMapping = new HashMap<>();
+		for (Object[] a : admins) {
+			user.putIfAbsent(toInt(a[0]), a);
+			serviceOfMapping.put(toInt(a[3]), (String) a[4]);
+		}
+		Set<String> seen = new LinkedHashSet<>();
+		for (Map.Entry<Integer, Object[]> e : user.entrySet()) {
+			List<IndentAccess.StoreContext> found;
+			try {
+				found = indentAccess.resolveAdminStores(e.getKey(), null);
+			} catch (RuntimeException ex) {
+				continue;
+			}
+			for (IndentAccess.StoreContext sc : found) {
+				Store store = sc.facilityId == null ? null : stores.get(sc.facilityId);
+				if (store == null || (wantRole != null && !wantRole.equalsIgnoreCase(sc.roleName))
+						|| !seen.add(e.getKey() + "|" + sc.facilityId)) {
+					continue;
+				}
+				Object[] a = e.getValue();
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("usrMappingID", sc.usrMappingId);
+				m.put("userName", a[1]);
+				m.put("name", a[2]);
+				m.put("role", sc.roleName);
+				m.put("state", store.state);
+				m.put("district", store.district);
+				m.put("block", store.block);
+				m.put("store", store.name);
+				m.put("serviceLine", serviceOfMapping.getOrDefault(sc.usrMappingId, (String) a[4]));
+				m.put("level", store.level);
+				m.put("status", "Active");
+				t.rows.add(m);
+			}
+		}
+	}
+
+	/** RoleID of Provider Admin - Provider Mapping rows. */
+	private static final int PROVIDER_ADMIN_ROLE_ID = 11;
 
 	/**
 	 * Bulk uploads from the audit trail (S9.3): user bulk registrations (rows added, rejected and the
