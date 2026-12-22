@@ -739,7 +739,7 @@ public class InventoryReportsService {
 		for (Object r : q.getResultList()) {
 			Object[] l = (Object[]) r;
 			Date sent = StockSupport.toDate(l[2]);
-			Date received = StockSupport.toDate(l[13]);
+			Date received = StockSupport.toDate(l[12]);
 			String st = (String) l[6];
 			boolean closed = st != null && (StockSupport.normStatus(st).equals("RECEIVED")
 					|| StockSupport.normStatus(st).equals("CANCELLED"));
@@ -758,7 +758,7 @@ public class InventoryReportsService {
 			if (!pendingOnly) {
 				m.put("receivedQty", toIntOrZero(l[10]));
 				m.put("receiptNos", l[11]);
-				m.put("receivedDate", StockSupport.dateStr(l[13]));
+				m.put("receivedDate", StockSupport.dateStr(l[12]));
 			}
 			m.put("ageingDays", sent == null ? null : ChronoUnit.DAYS.between(sent.toLocalDate(), end));
 			t.rows.add(m);
