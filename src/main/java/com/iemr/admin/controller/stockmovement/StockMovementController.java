@@ -255,6 +255,29 @@ public class StockMovementController {
 		return respond(() -> receipts.uploadDocument(support.requireStore(request, usrMappingId), transferId, file));
 	}
 
+	/* --------------------- National stock made inactive --------------------- */
+
+	@org.springframework.beans.factory.annotation.Autowired
+	private com.iemr.admin.service.stockmovement.StockInactiveService inactiveStock;
+
+	@Operation(summary = "SI1 National: make a batch inactive that was never transferred {itemID, batchNo, reason}")
+	@PostMapping(value = "/stockInactive/inactivate", headers = "Authorization", produces = "application/json")
+	public String inactivateStock(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, inactiveStock::inactivate);
+	}
+
+	@Operation(summary = "SI2 National: make inactive stock active again {inactiveID, reason?}")
+	@PostMapping(value = "/stockInactive/activate", headers = "Authorization", produces = "application/json")
+	public String activateStock(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, inactiveStock::activate);
+	}
+
+	@Operation(summary = "SI3 National: inactive stock of the store {status?: Inactive | Active | All}")
+	@PostMapping(value = "/stockInactive/list", headers = "Authorization", produces = "application/json")
+	public String listInactiveStock(@RequestBody(required = false) String body, HttpServletRequest request) {
+		return run(request, body, false, inactiveStock::list);
+	}
+
 	/* ------------------------- 3.6 Local Purchase ------------------------- */
 
 	@Operation(summary = "LP1 Upload the local purchase invoice copy (PDF / image, max 5 MB)")
