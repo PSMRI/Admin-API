@@ -92,6 +92,13 @@ public class IndentAccess {
 	@Value("${inventory.indent.global-roles:Super Admin,Inventory Super Admin,National Admin}")
 	private String globalRoleNames;
 
+	/**
+	 * User names of the Super Admin login (Common-API superUserAuthenticate). That user has no
+	 * role mapping, so it is matched by m_user.UserName and treated as the Super Admin role.
+	 */
+	@Value("${inventory.indent.super-admin-usernames:SuperAdmin}")
+	private String superAdminUserNames;
+
 	/** m_servicemaster.ServiceName of the Inventory service line (case-insensitive); empty = no filter. */
 	@Value("${inventory.indent.service-line:Inventory}")
 	private String serviceLine;
@@ -530,19 +537,34 @@ public class IndentAccess {
 					break;
 				}
 			}
-			if (global == null) {
+			boolean superAdminLogin = global == null && isSuperAdminLogin(userId);
+			if (global == null && !superAdminLogin) {
 				throw e;
 			}
 			StoreContext ctx = new StoreContext();
 			ctx.userId = userId;
-			ctx.roleId = IndentLookupDao.toInt(global[0]);
-			ctx.roleName = (String) global[1];
+			ctx.roleId = superAdminLogin ? null : IndentLookupDao.toInt(global[0]);
+			ctx.roleName = superAdminLogin ? "Super Admin" : (String) global[1];
 			ctx.roles.add(ctx.roleName);
 			ctx.globalViewer = true;
-			ctx.canViewPrice = priceRoles.contains(ctx.roleId, ctx.roleName);
+			ctx.canViewPrice = superAdminLogin || priceRoles.contains(ctx.roleId, ctx.roleName);
 			ctx.storeManagerName = lookup.findUserFullName(userId);
 			return ctx;
 		}
+	}
+
+	/** True when the user is the Super Admin login (m_user.UserName in inventory.indent.super-admin-usernames). */
+	private boolean isSuperAdminLogin(Integer userId) {
+		String name = lookup.findUserName(userId);
+		if (name == null || superAdminUserNames == null) {
+			return false;
+		}
+		for (String s : superAdminUserNames.split(",")) {
+			if (!s.isBlank() && s.trim().equalsIgnoreCase(name.trim())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** 403 unless the caller may raise / submit / delete / cancel indents for their store. */
