@@ -1060,18 +1060,23 @@ public class InventoryReportsService {
 		ReportTable t = new ReportTable("userList", "Inventory User List");
 		t.col("userName", "User Name", 14).col("name", "Name", 18).col("role", "Role", 16).col("state", "State", 12)
 				.col("district", "District", 12).col("block", "Block / TU", 12).col("store", "Store", 18)
-				.col("level", "Level", 8).col("status", "Status", 8);
+				.col("serviceLine", "Serviceline", 12).col("level", "Level", 8).col("status", "Status", 8);
 		StringBuilder sql = new StringBuilder("SELECT u.UserName, TRIM(CONCAT(COALESCE(u.FirstName, ''), ' ', "
 				+ "COALESCE(u.LastName, ''))), r.RoleName, COALESCE(fs.StateName, ps.StateName), fd.DistrictName, "
 				+ "fb.BlockName, f.FacilityName, t.FacilityTypeName, f.StateID, f.DistrictID, f.BlockID, usr.Deleted, "
-				+ "u.Deleted, psm.StateID, usr.USRMappingID FROM m_UserServiceRoleMapping usr JOIN m_user u ON u.UserID = usr.UserID "
+				+ "u.Deleted, psm.StateID, usr.USRMappingID, sm.ServiceName FROM m_UserServiceRoleMapping usr "
+				+ "JOIN m_user u ON u.UserID = usr.UserID "
 				+ "LEFT JOIN m_role r ON r.RoleID = usr.RoleID "
 				+ "JOIN m_providerservicemapping psm ON psm.ProviderServiceMapID = usr.ProviderServiceMapID "
 				+ "JOIN m_servicemaster sm ON sm.ServiceID = psm.ServiceID LEFT JOIN m_state ps ON ps.StateID = psm.StateID "
 				+ "LEFT JOIN m_facility f ON f.FacilityID = usr.FacilityID "
 				+ "LEFT JOIN m_facilitytype t ON t.FacilityTypeID = f.FacilityTypeID "
 				+ "LEFT JOIN m_state fs ON fs.StateID = f.StateID LEFT JOIN m_district fd ON fd.DistrictID = f.DistrictID "
-				+ "LEFT JOIN m_districtblock fb ON fb.BlockID = f.BlockID WHERE LOWER(sm.ServiceName) = LOWER(:svc)");
+				+ "LEFT JOIN m_districtblock fb ON fb.BlockID = f.BlockID "
+				// stock is held per serviceline (Inventory, Stop TB, MMU ...): a mapping counts when it is
+				// under the Inventory serviceline or its work location is a store
+				+ "WHERE (LOWER(sm.ServiceName) = LOWER(:svc) OR (usr.FacilityID IS NOT NULL "
+				+ "AND (LOWER(t.FacilityTypeName) LIKE '%store%' OR LOWER(f.FacilityName) LIKE '%store%')))");
 		Map<String, Object> p = new HashMap<>();
 		p.put("svc", inventoryServiceLine);
 		if (!(ctx.globalViewer || ctx.isLevel(StockContext.NATIONAL))) {
@@ -1129,6 +1134,7 @@ public class InventoryReportsService {
 			m.put("district", l[4]);
 			m.put("block", l[5]);
 			m.put("store", l[6]);
+			m.put("serviceLine", l[15]);
 			m.put("level", level);
 			m.put("status", status);
 			t.rows.add(m);
