@@ -427,6 +427,17 @@ public class IndentLookupDao {
 		return rows.isEmpty() || rows.get(0) == null ? null : rows.get(0).toString();
 	}
 
+	/** m_user.UserName of a user; null if not found. */
+	@SuppressWarnings("unchecked")
+	public String findUserName(Integer userId) {
+		if (userId == null) {
+			return null;
+		}
+		List<Object> rows = em.createNativeQuery("SELECT u.UserName FROM m_user u WHERE u.UserID = :id")
+				.setParameter("id", userId).getResultList();
+		return rows.isEmpty() || rows.get(0) == null ? null : rows.get(0).toString();
+	}
+
 	/** Full name of a user (First Middle Last), falling back to UserName; null if not found. */
 	@SuppressWarnings("unchecked")
 	public String findUserFullName(Integer userId) {

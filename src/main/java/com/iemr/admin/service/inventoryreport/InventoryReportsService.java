@@ -40,12 +40,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.iemr.admin.service.indent.IndentAccess;
 import com.iemr.admin.service.inventoryaudit.InventoryAuditService;
 import com.iemr.admin.service.stockmovement.StockContext;
 import com.iemr.admin.service.stockmovement.StockException;
@@ -77,6 +79,10 @@ public class InventoryReportsService {
 
 	@Value("${inventory.indent.service-line:Inventory}")
 	private String inventoryServiceLine;
+
+	/** Resolves the store of a Provider Admin (admin level + location), as the stock screens do. */
+	@Autowired(required = false)
+	private IndentAccess indentAccess;
 
 	public InventoryReportsService(StockSupport support, InventoryAuditService audit) {
 		this.support = support;
@@ -253,7 +259,8 @@ public class InventoryReportsService {
 				.col("opening", "Opening", 8).col("openingBalance", "Opening Balance Entry", 8)
 				.col("received", "Received", 8).col("localPurchase", "Local Purchase", 8)
 				.col("transferredOut", "Transferred Out", 8).col("issuedToCamps", "Issued to Camps", 8)
-				.col("damagedExpired", "Damaged / Expired", 8).col("closing", "Closing", 8);
+				.col("damagedExpired", "Damaged / Expired", 8).col("madeInactive", "Made Inactive", 8)
+				.col("closing", "Closing", 8);
 		Map<Integer, Store> stores = scope(ctx, f);
 		if (stores.isEmpty()) {
 			return t;
@@ -272,7 +279,9 @@ public class InventoryReportsService {
 				+ String.format(out, "ADJUSTMENT") + " - " + String.format(in, "ADJUSTMENT_REVERSAL") + ", "
 				+ "SUM(CASE WHEN l.CreatedDate >= :s THEN l.InQty - l.OutQty ELSE 0 END), "
 				+ "SUM(CASE WHEN l.CreatedDate >= :s AND l.MovementType IN (" + OPENING_TYPES + ") THEN l.InQty - l.OutQty "
-				+ "ELSE 0 END) "
+				+ "ELSE 0 END), "
+				// national stock made inactive, net of what was made active again
+				+ String.format(out, "STOCK_INACTIVE") + " - " + String.format(in, "STOCK_ACTIVE") + " "
 				+ "FROM t_stock_ledger l JOIN m_item i ON i.ItemID = l.ItemID "
 				+ "WHERE l.FacilityID IN (:stores) AND l.CreatedDate < :e" + itemClassSql(f, "i")
 				+ " GROUP BY l.FacilityID, l.ItemID, i.ItemCode, i.ItemName, i.IsMedical")
@@ -293,6 +302,7 @@ public class InventoryReportsService {
 			m.put("transferredOut", toIntOrZero(l[8]));
 			m.put("issuedToCamps", toIntOrZero(l[9]));
 			m.put("damagedExpired", toIntOrZero(l[10]));
+			m.put("madeInactive", toIntOrZero(l[13]));
 			m.put("closing", opening + toIntOrZero(l[11]));
 			t.rows.add(m);
 		}
@@ -735,7 +745,7 @@ public class InventoryReportsService {
 		for (Object r : q.getResultList()) {
 			Object[] l = (Object[]) r;
 			Date sent = StockSupport.toDate(l[2]);
-			Date received = StockSupport.toDate(l[13]);
+			Date received = StockSupport.toDate(l[12]);
 			String st = (String) l[6];
 			boolean closed = st != null && (StockSupport.normStatus(st).equals("RECEIVED")
 					|| StockSupport.normStatus(st).equals("CANCELLED"));
@@ -754,7 +764,7 @@ public class InventoryReportsService {
 			if (!pendingOnly) {
 				m.put("receivedQty", toIntOrZero(l[10]));
 				m.put("receiptNos", l[11]);
-				m.put("receivedDate", StockSupport.dateStr(l[13]));
+				m.put("receivedDate", StockSupport.dateStr(l[12]));
 			}
 			m.put("ageingDays", sent == null ? null : ChronoUnit.DAYS.between(sent.toLocalDate(), end));
 			t.rows.add(m);
@@ -1056,18 +1066,23 @@ public class InventoryReportsService {
 		ReportTable t = new ReportTable("userList", "Inventory User List");
 		t.col("userName", "User Name", 14).col("name", "Name", 18).col("role", "Role", 16).col("state", "State", 12)
 				.col("district", "District", 12).col("block", "Block / TU", 12).col("store", "Store", 18)
-				.col("level", "Level", 8).col("status", "Status", 8);
+				.col("serviceLine", "Serviceline", 12).col("level", "Level", 8).col("status", "Status", 8);
 		StringBuilder sql = new StringBuilder("SELECT u.UserName, TRIM(CONCAT(COALESCE(u.FirstName, ''), ' ', "
 				+ "COALESCE(u.LastName, ''))), r.RoleName, COALESCE(fs.StateName, ps.StateName), fd.DistrictName, "
 				+ "fb.BlockName, f.FacilityName, t.FacilityTypeName, f.StateID, f.DistrictID, f.BlockID, usr.Deleted, "
-				+ "u.Deleted, psm.StateID, usr.USRMappingID FROM m_UserServiceRoleMapping usr JOIN m_user u ON u.UserID = usr.UserID "
+				+ "u.Deleted, psm.StateID, usr.USRMappingID, sm.ServiceName FROM m_UserServiceRoleMapping usr "
+				+ "JOIN m_user u ON u.UserID = usr.UserID "
 				+ "LEFT JOIN m_role r ON r.RoleID = usr.RoleID "
 				+ "JOIN m_providerservicemapping psm ON psm.ProviderServiceMapID = usr.ProviderServiceMapID "
 				+ "JOIN m_servicemaster sm ON sm.ServiceID = psm.ServiceID LEFT JOIN m_state ps ON ps.StateID = psm.StateID "
 				+ "LEFT JOIN m_facility f ON f.FacilityID = usr.FacilityID "
 				+ "LEFT JOIN m_facilitytype t ON t.FacilityTypeID = f.FacilityTypeID "
 				+ "LEFT JOIN m_state fs ON fs.StateID = f.StateID LEFT JOIN m_district fd ON fd.DistrictID = f.DistrictID "
-				+ "LEFT JOIN m_districtblock fb ON fb.BlockID = f.BlockID WHERE LOWER(sm.ServiceName) = LOWER(:svc)");
+				+ "LEFT JOIN m_districtblock fb ON fb.BlockID = f.BlockID "
+				// stock is held per serviceline (Inventory, Stop TB, MMU ...): a mapping counts when it is
+				// under the Inventory serviceline or its work location is a store
+				+ "WHERE (LOWER(sm.ServiceName) = LOWER(:svc) OR (usr.FacilityID IS NOT NULL "
+				+ "AND (LOWER(t.FacilityTypeName) LIKE '%store%' OR LOWER(f.FacilityName) LIKE '%store%')))");
 		Map<String, Object> p = new HashMap<>();
 		p.put("svc", inventoryServiceLine);
 		if (!(ctx.globalViewer || ctx.isLevel(StockContext.NATIONAL))) {
@@ -1125,41 +1140,128 @@ public class InventoryReportsService {
 			m.put("district", l[4]);
 			m.put("block", l[5]);
 			m.put("store", l[6]);
+			m.put("serviceLine", l[15]);
 			m.put("level", level);
 			m.put("status", status);
 			t.rows.add(m);
 		}
+		if (blank(wantStatus) || "Active".equalsIgnoreCase(wantStatus)) {
+			addAdminStoreUsers(ctx, f, t);
+		}
+		sortRows(t, "userName", "role");
 		return t;
 	}
 
-	/** Bulk uploads from the audit trail (S9.3): rows added, rejected and the uploader. */
+	/**
+	 * Provider Admins (Provider Admin - Provider Mapping, role 11) have no store on the mapping:
+	 * their store is the facility at their admin level and location (see IndentAccess.resolveAdminStores),
+	 * which is how they use every stock screen. Listed when that store is in the viewer's scope and
+	 * matches the state / level filters; role filters match the admin type (e.g. "State Admin").
+	 */
+	@SuppressWarnings("unchecked")
+	private void addAdminStoreUsers(StockContext ctx, Map<String, String> f, ReportTable t) {
+		if (indentAccess == null) {
+			return;
+		}
+		Integer roleId = intParam(f, "roleID");
+		if (roleId != null && roleId != PROVIDER_ADMIN_ROLE_ID) {
+			return;
+		}
+		String wantRole = blank(f.get("role")) ? null : f.get("role").trim();
+		Map<Integer, Store> stores = scope(ctx, f);
+		if (stores.isEmpty()) {
+			return;
+		}
+		List<Object[]> admins = em.createNativeQuery("SELECT DISTINCT usr.UserID, u.UserName, "
+				+ "TRIM(CONCAT(COALESCE(u.FirstName, ''), ' ', COALESCE(u.LastName, ''))), usr.USRMappingID, sm.ServiceName "
+				+ "FROM m_UserServiceRoleMapping usr JOIN m_user u ON u.UserID = usr.UserID "
+				+ "JOIN m_providerservicemapping psm ON psm.ProviderServiceMapID = usr.ProviderServiceMapID "
+				+ "JOIN m_servicemaster sm ON sm.ServiceID = psm.ServiceID "
+				+ "WHERE usr.RoleID = :role AND usr.FacilityID IS NULL AND usr.Deleted = 0 "
+				+ "AND (u.Deleted IS NULL OR u.Deleted = 0) ORDER BY usr.UserID, usr.USRMappingID")
+				.setParameter("role", PROVIDER_ADMIN_ROLE_ID).setMaxResults(MAX_ROWS).getResultList();
+		Map<Integer, Object[]> user = new LinkedHashMap<>();
+		Map<Integer, String> serviceOfMapping = new HashMap<>();
+		for (Object[] a : admins) {
+			user.putIfAbsent(toInt(a[0]), a);
+			serviceOfMapping.put(toInt(a[3]), (String) a[4]);
+		}
+		Set<String> seen = new LinkedHashSet<>();
+		for (Map.Entry<Integer, Object[]> e : user.entrySet()) {
+			List<IndentAccess.StoreContext> found;
+			try {
+				found = indentAccess.resolveAdminStores(e.getKey(), null);
+			} catch (RuntimeException ex) {
+				continue;
+			}
+			for (IndentAccess.StoreContext sc : found) {
+				Store store = sc.facilityId == null ? null : stores.get(sc.facilityId);
+				if (store == null || (wantRole != null && !wantRole.equalsIgnoreCase(sc.roleName))
+						|| !seen.add(e.getKey() + "|" + sc.facilityId)) {
+					continue;
+				}
+				Object[] a = e.getValue();
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("usrMappingID", sc.usrMappingId);
+				m.put("userName", a[1]);
+				m.put("name", a[2]);
+				m.put("role", sc.roleName);
+				m.put("state", store.state);
+				m.put("district", store.district);
+				m.put("block", store.block);
+				m.put("store", store.name);
+				m.put("serviceLine", serviceOfMapping.getOrDefault(sc.usrMappingId, (String) a[4]));
+				m.put("level", store.level);
+				m.put("status", "Active");
+				t.rows.add(m);
+			}
+		}
+	}
+
+	/** RoleID of Provider Admin - Provider Mapping rows. */
+	private static final int PROVIDER_ADMIN_ROLE_ID = 11;
+
+	/**
+	 * Bulk uploads from the audit trail (S9.3): user bulk registrations (rows added, rejected and the
+	 * uploader) and the receipt Excel uploads of Stock > Receipt (logged as STOCK_DOCUMENT / RECEIPT_UPLOAD),
+	 * newest first, limited to the viewer's location as the audit log is.
+	 */
 	ReportTable bulkUploadLog(StockContext ctx, Map<String, String> f) {
 		ReportTable t = new ReportTable("bulkUploadLog", "Bulk Upload Log");
 		t.col("auditID", "Log ID", 7).col("date", "Date", 16).col("uploadType", "Upload", 16).col("uploadedBy", "Uploaded By", 14)
 				.col("rowsInFile", "Rows in File", 7).col("rowsAdded", "Rows Added", 7).col("rowsRejected", "Rows Rejected", 7)
 				.col("fileName", "File", 16).col("hasFile", "File Kept", 6);
-		Map<String, String> af = new HashMap<>();
-		af.put("pageSize", "500");
-		for (String k : new String[] { "fromDate", "toDate", "userName" }) {
-			if (!blank(f.get(k))) {
-				af.put(k, f.get(k));
+		List<Map<String, Object>> found = new ArrayList<>();
+		found.addAll(auditRows(ctx, f, "USER_BULK_UPLOAD"));
+		List<Integer> documentIds = new ArrayList<>();
+		for (Map<String, Object> a : auditRows(ctx, f, "STOCK_DOCUMENT")) {
+			if ("UPLOAD".equals(a.get("action")) && "RECEIPT_UPLOAD".equals(String.valueOf(a.get("newValue")))) {
+				found.add(a);
+				if (a.get("entityID") != null) {
+					documentIds.add(toInt(a.get("entityID")));
+				}
 			}
 		}
-		int page = 1;
-		while (true) {
-			af.put("pageNo", String.valueOf(page));
-			af.put("entityType", "USER_BULK_UPLOAD");
-			@SuppressWarnings("unchecked")
-			List<Map<String, Object>> rows = (List<Map<String, Object>>) audit.list(ctx, af).get("rows");
-			for (Map<String, Object> a : rows) {
-				Map<String, Object> m = new LinkedHashMap<>();
-				m.put("auditID", a.get("auditID"));
-				m.put("date", a.get("createdDate"));
-				m.put("uploadType", a.get("entityType"));
-				m.put("uploadedBy", a.get("createdBy"));
-				Integer total = null;
-				Integer added = null;
-				Integer rejected = null;
+		Map<Integer, String> documentNames = new HashMap<>();
+		if (!documentIds.isEmpty()) {
+			for (Object r : em.createNativeQuery("SELECT DocumentID, FileName FROM t_stock_document WHERE DocumentID IN (:ids)")
+					.setParameter("ids", documentIds).getResultList()) {
+				Object[] l = (Object[]) r;
+				documentNames.put(toInt(l[0]), (String) l[1]);
+			}
+		}
+		found.sort((x, y) -> Integer.compare(toIntOrZero(y.get("auditID")), toIntOrZero(x.get("auditID"))));
+		for (Map<String, Object> a : found) {
+			boolean receipt = "STOCK_DOCUMENT".equals(a.get("entityType"));
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("auditID", a.get("auditID"));
+			m.put("date", a.get("createdDate"));
+			m.put("uploadType", receipt ? "Receipt Excel upload" : "User bulk upload");
+			m.put("uploadedBy", a.get("createdBy"));
+			Integer total = null;
+			Integer added = null;
+			Integer rejected = null;
+			if (!receipt) {
 				try {
 					JsonObject nv = JsonParser.parseString(String.valueOf(a.get("newValue"))).getAsJsonObject();
 					total = nv.has("records") ? nv.get("records").getAsInt() : null;
@@ -1168,19 +1270,39 @@ public class InventoryReportsService {
 				} catch (RuntimeException e) {
 					// older entry without counts
 				}
-				m.put("rowsInFile", total);
-				m.put("rowsAdded", added);
-				m.put("rowsRejected", rejected);
-				m.put("fileName", a.get("fileName"));
-				m.put("hasFile", a.get("hasFile"));
-				t.rows.add(m);
 			}
-			if (rows.size() < 500 || page >= 100) {
-				break;
-			}
-			page++;
+			m.put("rowsInFile", total);
+			m.put("rowsAdded", added);
+			m.put("rowsRejected", rejected);
+			// a receipt file is kept with its receipt (Stock > Receipt), not in the audit log's file store
+			m.put("fileName", receipt ? documentNames.get(toInt(a.get("entityID"))) : a.get("fileName"));
+			m.put("hasFile", receipt ? Boolean.FALSE : a.get("hasFile"));
+			t.rows.add(m);
 		}
 		return t;
+	}
+
+	/** Audit rows of one entity type for the report's dates and user name, all pages (at most 50,000). */
+	@SuppressWarnings("unchecked")
+	private List<Map<String, Object>> auditRows(StockContext ctx, Map<String, String> f, String entityType) {
+		Map<String, String> af = new HashMap<>();
+		af.put("pageSize", "500");
+		for (String k : new String[] { "fromDate", "toDate", "userName" }) {
+			if (!blank(f.get(k))) {
+				af.put(k, f.get(k));
+			}
+		}
+		af.put("entityType", entityType);
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (int page = 1; page <= 100; page++) {
+			af.put("pageNo", String.valueOf(page));
+			List<Map<String, Object>> rows = (List<Map<String, Object>>) audit.list(ctx, af).get("rows");
+			out.addAll(rows);
+			if (rows.size() < 500) {
+				break;
+			}
+		}
+		return out;
 	}
 
 	/* ================================================================== */

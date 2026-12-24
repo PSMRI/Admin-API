@@ -65,6 +65,9 @@ public class StockLookupService {
 	@Value("${inventory.camp.facility-type-ids:}")
 	private String campFacilityTypeIds;
 
+	@org.springframework.beans.factory.annotation.Autowired
+	private StockInactiveService inactiveStock;
+
 	public StockLookupService(StockSupport support) {
 		this.support = support;
 	}
@@ -261,6 +264,10 @@ public class StockLookupService {
 				m.put("unitCost", StockSupport.money(cost));
 			}
 			m.put("nearExpiry", support.isNearExpiry(toDate(r[1]), alertDays));
+			// National: a batch never transferred can be made inactive (Stock Availability)
+			if (ctx.isLevel(StockContext.NATIONAL)) {
+				m.put("canInactivate", inactiveStock != null && inactiveStock.canInactivate(ctx, itemId, (String) r[0]));
+			}
 			out.add(m);
 		}
 		return out;
