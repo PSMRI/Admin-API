@@ -24,15 +24,13 @@ package com.iemr.admin.service.nikshayidgenerate;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import com.iemr.admin.data.nikshayidgenerate.NikshayIdGenerateBeneficiaryDTO;
 
 /**
  * Checks a beneficiary against the BRD section 13 rules before enrolment in Ni-kshay.
- * Auto-fixes (V7) are applied to the beneficiary and logged; every other failed rule
+ * Auto-fixes (V7) are applied to the beneficiary; every other failed rule
  * is returned as a message for staff to rectify.
  *
  * Not checked here: V1 and V4 (age is worked out from the date of birth, there is no
@@ -42,7 +40,6 @@ import com.iemr.admin.data.nikshayidgenerate.NikshayIdGenerateBeneficiaryDTO;
  */
 @Component
 public class NikshayBeneficiaryValidator {
-	private static final Logger logger = LoggerFactory.getLogger(NikshayBeneficiaryValidator.class);
 
 	// English letters only, words separated by single spaces
 	private static final String ENGLISH_NAME = "[A-Za-z]+( [A-Za-z]+)*";
@@ -103,12 +100,10 @@ public class NikshayBeneficiaryValidator {
 		}
 		cleaned = cleaned.replaceFirst("^0+", "");
 		if (!cleaned.equals(phone)) {
-			logger.info("V7: Beneficiary {} phone auto-fixed from '{}' to '{}'", beneficiary.getBeneficiaryId(),
-					phone, cleaned);
 			beneficiary.setPrimaryPhone(cleaned);
 		}
 		if (!cleaned.matches("[0-9]{10}")) {
-			problems.add("V8: Primary phone must be 10 digits (found '" + phone + "')");
+			problems.add("V8: Primary phone must be 10 digits");
 		}
 	}
 

@@ -45,11 +45,19 @@ public class NikshayBenMapping {
 	@Column(name = "BenRegId")
 	private Long benRegId;
 
+	// BenDetailsId and BenAddressId: the row's VanSerialNo (with VanID) for rows synced from the
+	// app, the primary key for rows created on the server (by the mapping's CreatedBy)
 	@Column(name = "BenDetailsId")
 	private Long benDetailsId;
 
 	@Column(name = "BenAddressId")
 	private Long benAddressId;
+
+	@Column(name = "VanID")
+	private Integer vanID;
+
+	@Column(name = "CreatedBy")
+	private String createdBy;
 
 	@Column(name = "Deleted")
 	private Boolean deleted;

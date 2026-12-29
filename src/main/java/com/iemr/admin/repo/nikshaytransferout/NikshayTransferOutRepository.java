@@ -70,7 +70,7 @@ public class NikshayTransferOutRepository {
 			               JOIN db_iemr.tb_diagnostic_result r
 			                 ON r.external_order_id = o.external_order_id AND r.deleted = 0
 			               WHERE o.beneficiary_id = ps.beneficiary_id
-			                 AND o.order_type = 'MTB'
+			                 AND o.order_type IN ('MTB', 'MTB_PLUS')
 			                 AND o.status = 'COMPLETED' AND o.deleted = 0
 			                 AND LOWER(TRIM(r.result_summary)) = 'tb positive') AS naat_positive,
 			       (SELECT r.result_summary

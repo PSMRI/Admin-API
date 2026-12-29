@@ -119,7 +119,8 @@ public class NikshayDeviceController {
 		return respond("enrollVillages", () -> nikshayDeviceService.enrollVillages(request));
 	}
 
-	@Operation(summary = "Remove a device from villages (marks the mappings inactive)")
+	@Operation(summary = "Remove a device from villages (marks the mappings inactive). "
+			+ "Also served at POST /village/remove for the screen that calls that path.")
 	@PostMapping(value = "/village/remove", produces = "application/json", headers = "Authorization")
 	public String removeVillages(@RequestBody NikshayVillageRemoveRequest request) {
 		return respond("removeVillages", () -> nikshayDeviceService.removeVillages(request));
@@ -158,5 +159,22 @@ public class NikshayDeviceController {
 	@FunctionalInterface
 	interface ThrowingSupplier<T> {
 		T get() throws Exception;
+	}
+}
+
+/**
+ * The same village unlink as {@code POST /nikshay/device/village/remove}. The deployed
+ * screen calls {@code POST /village/remove}.
+ */
+@RestController
+@RequestMapping("/village")
+class NikshayVillageRemoveAliasController {
+
+	@Autowired
+	private NikshayDeviceController nikshayDeviceController;
+
+	@PostMapping(value = "/remove", produces = "application/json", headers = "Authorization")
+	public String removeVillages(@RequestBody NikshayVillageRemoveRequest request) {
+		return nikshayDeviceController.removeVillages(request);
 	}
 }

@@ -61,7 +61,7 @@ public class NikshayIdGenerateBeneficiaryDTO {
 	// Ni-kshay hierarchy: village (residence) and its facility, TU, district and state
 	private Long residenceHierarchyId;
 	// m_nikshay_village.NikshayVillageID (AMRIT's own number, used for the device mapping);
-	// null when the household village ID is not found in m_nikshay_village
+	// null when the permanent address village ID is not found in m_nikshay_village
 	private Integer nikshayVillageId;
 	private String nikshayVillageName;
 	// The village's ID in Ni-kshay, looked up on the portal by name before enrolment
@@ -74,6 +74,9 @@ public class NikshayIdGenerateBeneficiaryDTO {
 
 	// INDEX, CONTACT or ALL_NEGATIVE, for the phase status (nikshay_beneficiary_phase_status)
 	private NikshayBeneficiaryType beneficiaryType;
+	// Ni-kshay Stage sent on AddIndiaTB. Index and TPT contacts use PRESUMPTIVE_OPEN.
+	// A person who is not TB-positive uses NOT_PRESUMPTIVE.
+	private String enrolStage;
 	// For a CONTACT: the BenRegId of their index patient
 	private Long indexBeneficiaryId;
 
