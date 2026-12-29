@@ -23,8 +23,8 @@ package com.iemr.admin.data.nikshayidgenerate;
 
 /** Which enrolment flow enrolled a beneficiary in Ni-kshay; saved on each episode row. */
 public enum NikshayFlowScenario {
-	// TB-positive index patient, or a household member added as their contact
+	// TB-positive index patient, or a household member added as their TPT contact
 	POSITIVE,
-	// Household where every member is screened, every X-ray is normal and no one is TB confirmed
+	// A person in a household where nobody is TB-positive, enrolled as non-presumptive
 	ALL_NEGATIVE
 }

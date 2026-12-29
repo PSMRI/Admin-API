@@ -121,7 +121,7 @@ public class NikshayTestResultPusher {
 					id -> batch.getCredential());
 			for (NikshayTestResult result : batch.getResults()) {
 				if (alreadyUploaded.contains(result.getExternalOrderId())) {
-					logger.info("Skipping {} order {}: already uploaded", phase, result.getExternalOrderId());
+					logger.debug("Skipping {} order {}: already uploaded", phase, result.getExternalOrderId());
 				} else {
 					resultsByDevice.computeIfAbsent(device, d -> new ArrayList<>()).add(result);
 				}

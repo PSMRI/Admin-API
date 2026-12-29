@@ -37,45 +37,62 @@ import com.iemr.admin.data.nikshayupload.XrayResultDTO;
 public interface DiagnosticOrderRepo extends CrudRepository<DiagnosticOrder, Long> {
 
 	// Completed MTB orders with their result, joined on externalOrderId (see DiagnosticResult).
-	// Ni-kshay ID and current village/state come from db_identity: BeneficiaryID -> BenRegId
-	// (m_beneficiaryregidmapping) -> details/address (i_beneficiarymapping). LEFT JOINs, so a
-	// beneficiary whose identity hasn't synced still returns its result, with those fields null.
-	// nv gives the Ni-kshay name for the village ID, so the service can tell whether the ID
-	// really is a Ni-kshay village ID (see NikshayUploadService.villageProblem). The Ni-kshay
-	// state code is taken from the village's own hierarchy, not from CurrStateId: that is an
-	// AMRIT m_state ID, and the same number is a different state in m_nikshay_state.
+	// Ni-kshay ID comes from db_identity: BeneficiaryID -> BenRegId
+	// (m_beneficiaryregidmapping) -> details (i_beneficiarymapping). A row synced from the app
+	// is found by VanSerialNo and VanID (the primary key with that number is usually another
+	// person's row); a row created on the server, with no such match, by primary key when the
+	// same user created it and the mapping. The village is the
+	// permanent address village (PermVillageId), the Ni-kshay village id enrolment uses.
+	// LEFT JOINs, so a beneficiary whose identity hasn't synced still returns
+	// its result, with those fields null. nv gives the Ni-kshay name for that village ID.
+	// The Ni-kshay state code is taken from the village's own hierarchy, not from CurrStateId:
+	// that is an AMRIT m_state ID, and the same number is a different state in m_nikshay_state.
 	@Query(" SELECT new com.iemr.admin.data.nikshayupload.NaatResultDTO(o.beneficiaryId, rm.benRegId, d.nikshayId, "
-			+ " a.currVillageId, a.currVillage, nv.villageName, a.currStateId, ns.nikshayCode, "
+			+ " a.permVillageId, nv.villageName, nv.villageName, a.currStateId, ns.nikshayCode, "
 			+ " nf.facilityName, nf.nikshayCode, o.visitCode, o.vanID, o.externalOrderId, r.resultSummary, "
 			+ " r.tbPresence, o.createdDate, r.createdDate) "
 			+ " FROM DiagnosticOrder o "
 			+ " JOIN DiagnosticResult r ON r.externalOrderId = o.externalOrderId AND r.deleted = false "
 			+ " LEFT JOIN NikshayBenRegIdMapping rm ON rm.beneficiaryID = o.beneficiaryId AND rm.deleted = false "
 			+ " LEFT JOIN NikshayBenMapping m ON m.benRegId = rm.benRegId AND m.deleted = false "
-			+ " LEFT JOIN NikshayBenDetails d ON d.beneficiaryDetailsId = m.benDetailsId AND d.deleted = false "
-			+ " LEFT JOIN NikshayBenAddress a ON a.benAddressID = m.benAddressId "
-			+ " LEFT JOIN NikshayVillage nv ON nv.nikshayVillageID = a.currVillageId AND nv.deleted = false "
+			+ " LEFT JOIN NikshayBenDetails d ON d.beneficiaryDetailsId = COALESCE((SELECT MAX(xd.beneficiaryDetailsId) "
+			+ "   FROM NikshayBenDetails xd WHERE xd.vanSerialNo = m.benDetailsId AND xd.vanID = m.vanID), "
+			+ "   (SELECT yd.beneficiaryDetailsId FROM NikshayBenDetails yd "
+			+ "    WHERE yd.beneficiaryDetailsId = m.benDetailsId AND yd.createdBy = m.createdBy)) "
+			+ "   AND d.deleted = false "
+			+ " LEFT JOIN NikshayBenAddress a ON a.benAddressID = COALESCE((SELECT MAX(xa.benAddressID) "
+			+ "   FROM NikshayBenAddress xa WHERE xa.vanSerialNo = m.benAddressId AND xa.vanID = m.vanID), "
+			+ "   (SELECT ya.benAddressID FROM NikshayBenAddress ya "
+			+ "    WHERE ya.benAddressID = m.benAddressId AND ya.createdBy = m.createdBy)) "
+			+ " LEFT JOIN NikshayVillage nv ON nv.nikshayVillageID = a.permVillageId AND nv.deleted = false "
 			+ " LEFT JOIN NikshayFacility nf ON nf.nikshayFacilityID = nv.nikshayFacilityID AND nf.deleted = false "
 			+ " LEFT JOIN NikshayTU nt ON nt.nikshayTUID = nf.nikshayTUID AND nt.deleted = false "
 			+ " LEFT JOIN NikshayDistrict nd ON nd.nikshayDistrictID = nt.nikshayDistrictID AND nd.deleted = false "
 			+ " LEFT JOIN NikshayState ns ON ns.nikshayStateID = nd.nikshayStateID AND ns.deleted = false "
-			+ " WHERE o.orderType = 'MTB' AND o.status = 'COMPLETED' AND o.deleted = false "
+			+ " WHERE o.orderType IN ('MTB', 'MTB_PLUS') AND o.status = 'COMPLETED' AND o.deleted = false "
 			+ " AND o.beneficiaryId IN :beneficiaryIds "
 			+ " ORDER BY o.beneficiaryId, o.createdDate ")
 	List<NaatResultDTO> findMtbResults(@Param("beneficiaryIds") List<Long> beneficiaryIds);
 
 	// Completed TrueNat Rif resistance (MDR_RIF) orders, joined the same way as findMtbResults.
 	@Query(" SELECT new com.iemr.admin.data.nikshayupload.NaatResultDTO(o.beneficiaryId, rm.benRegId, d.nikshayId, "
-			+ " a.currVillageId, a.currVillage, nv.villageName, a.currStateId, ns.nikshayCode, "
+			+ " a.permVillageId, nv.villageName, nv.villageName, a.currStateId, ns.nikshayCode, "
 			+ " nf.facilityName, nf.nikshayCode, o.visitCode, o.vanID, o.externalOrderId, r.resultSummary, "
 			+ " r.tbPresence, o.createdDate, r.createdDate) "
 			+ " FROM DiagnosticOrder o "
 			+ " JOIN DiagnosticResult r ON r.externalOrderId = o.externalOrderId AND r.deleted = false "
 			+ " LEFT JOIN NikshayBenRegIdMapping rm ON rm.beneficiaryID = o.beneficiaryId AND rm.deleted = false "
 			+ " LEFT JOIN NikshayBenMapping m ON m.benRegId = rm.benRegId AND m.deleted = false "
-			+ " LEFT JOIN NikshayBenDetails d ON d.beneficiaryDetailsId = m.benDetailsId AND d.deleted = false "
-			+ " LEFT JOIN NikshayBenAddress a ON a.benAddressID = m.benAddressId "
-			+ " LEFT JOIN NikshayVillage nv ON nv.nikshayVillageID = a.currVillageId AND nv.deleted = false "
+			+ " LEFT JOIN NikshayBenDetails d ON d.beneficiaryDetailsId = COALESCE((SELECT MAX(xd.beneficiaryDetailsId) "
+			+ "   FROM NikshayBenDetails xd WHERE xd.vanSerialNo = m.benDetailsId AND xd.vanID = m.vanID), "
+			+ "   (SELECT yd.beneficiaryDetailsId FROM NikshayBenDetails yd "
+			+ "    WHERE yd.beneficiaryDetailsId = m.benDetailsId AND yd.createdBy = m.createdBy)) "
+			+ "   AND d.deleted = false "
+			+ " LEFT JOIN NikshayBenAddress a ON a.benAddressID = COALESCE((SELECT MAX(xa.benAddressID) "
+			+ "   FROM NikshayBenAddress xa WHERE xa.vanSerialNo = m.benAddressId AND xa.vanID = m.vanID), "
+			+ "   (SELECT ya.benAddressID FROM NikshayBenAddress ya "
+			+ "    WHERE ya.benAddressID = m.benAddressId AND ya.createdBy = m.createdBy)) "
+			+ " LEFT JOIN NikshayVillage nv ON nv.nikshayVillageID = a.permVillageId AND nv.deleted = false "
 			+ " LEFT JOIN NikshayFacility nf ON nf.nikshayFacilityID = nv.nikshayFacilityID AND nf.deleted = false "
 			+ " LEFT JOIN NikshayTU nt ON nt.nikshayTUID = nf.nikshayTUID AND nt.deleted = false "
 			+ " LEFT JOIN NikshayDistrict nd ON nd.nikshayDistrictID = nt.nikshayDistrictID AND nd.deleted = false "
@@ -88,16 +105,23 @@ public interface DiagnosticOrderRepo extends CrudRepository<DiagnosticOrder, Lon
 	// Completed chest X-ray orders, joined the same way as findMtbResults. An invalid X-ray
 	// ("AI Invalid Result") is CLOSED by FLW-API, never COMPLETED, so it's excluded here.
 	@Query(" SELECT new com.iemr.admin.data.nikshayupload.XrayResultDTO(o.beneficiaryId, rm.benRegId, d.nikshayId, "
-			+ " a.currVillageId, a.currVillage, nv.villageName, a.currStateId, ns.nikshayCode, "
+			+ " a.permVillageId, nv.villageName, nv.villageName, a.currStateId, ns.nikshayCode, "
 			+ " nf.facilityName, nf.nikshayCode, o.visitCode, o.vanID, o.externalOrderId, r.resultSummary, "
 			+ " r.tbPresence, o.createdDate, r.createdDate) "
 			+ " FROM DiagnosticOrder o "
 			+ " JOIN DiagnosticResult r ON r.externalOrderId = o.externalOrderId AND r.deleted = false "
 			+ " LEFT JOIN NikshayBenRegIdMapping rm ON rm.beneficiaryID = o.beneficiaryId AND rm.deleted = false "
 			+ " LEFT JOIN NikshayBenMapping m ON m.benRegId = rm.benRegId AND m.deleted = false "
-			+ " LEFT JOIN NikshayBenDetails d ON d.beneficiaryDetailsId = m.benDetailsId AND d.deleted = false "
-			+ " LEFT JOIN NikshayBenAddress a ON a.benAddressID = m.benAddressId "
-			+ " LEFT JOIN NikshayVillage nv ON nv.nikshayVillageID = a.currVillageId AND nv.deleted = false "
+			+ " LEFT JOIN NikshayBenDetails d ON d.beneficiaryDetailsId = COALESCE((SELECT MAX(xd.beneficiaryDetailsId) "
+			+ "   FROM NikshayBenDetails xd WHERE xd.vanSerialNo = m.benDetailsId AND xd.vanID = m.vanID), "
+			+ "   (SELECT yd.beneficiaryDetailsId FROM NikshayBenDetails yd "
+			+ "    WHERE yd.beneficiaryDetailsId = m.benDetailsId AND yd.createdBy = m.createdBy)) "
+			+ "   AND d.deleted = false "
+			+ " LEFT JOIN NikshayBenAddress a ON a.benAddressID = COALESCE((SELECT MAX(xa.benAddressID) "
+			+ "   FROM NikshayBenAddress xa WHERE xa.vanSerialNo = m.benAddressId AND xa.vanID = m.vanID), "
+			+ "   (SELECT ya.benAddressID FROM NikshayBenAddress ya "
+			+ "    WHERE ya.benAddressID = m.benAddressId AND ya.createdBy = m.createdBy)) "
+			+ " LEFT JOIN NikshayVillage nv ON nv.nikshayVillageID = a.permVillageId AND nv.deleted = false "
 			+ " LEFT JOIN NikshayFacility nf ON nf.nikshayFacilityID = nv.nikshayFacilityID AND nf.deleted = false "
 			+ " LEFT JOIN NikshayTU nt ON nt.nikshayTUID = nf.nikshayTUID AND nt.deleted = false "
 			+ " LEFT JOIN NikshayDistrict nd ON nd.nikshayDistrictID = nt.nikshayDistrictID AND nd.deleted = false "
@@ -113,6 +137,6 @@ public interface DiagnosticOrderRepo extends CrudRepository<DiagnosticOrder, Lon
 			+ " o.externalOrderId, o.reasonToClose) "
 			+ " FROM DiagnosticOrder o "
 			+ " WHERE o.deleted = false AND o.beneficiaryId IN :beneficiaryIds "
-			+ " AND o.orderType IN ('XRAY_CHEST', 'MTB', 'MDR_RIF') ")
+			+ " AND o.orderType IN ('XRAY_CHEST', 'MTB', 'MTB_PLUS', 'MDR_RIF') ")
 	List<NikshayOrderRow> findOrders(@Param("beneficiaryIds") List<Long> beneficiaryIds);
 }
