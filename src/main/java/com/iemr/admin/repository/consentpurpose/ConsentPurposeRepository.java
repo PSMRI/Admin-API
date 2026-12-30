@@ -1,5 +1,5 @@
 /*
-* AMRIT – Accessible Medical Records via Integrated Technology 
+* AMRIT – Accessible Medical Records via Integrated Technologies 
 * Integrated EHR (Electronic Health Records) Solution 
 *
 * Copyright (C) "Piramal Swasthya Management and Research Institute" 
@@ -47,6 +47,9 @@ public interface ConsentPurposeRepository extends JpaRepository<ConsentPurpose, 
 	/** The latest version of a code, locked until the transaction ends so two edits cannot both add a version. */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	Optional<ConsentPurpose> findFirstByPurposeCodeAndDeletedFalseOrderByVersionDesc(String purposeCode);
+
+	/** The latest version of a code, not locked (for reads). */
+	Optional<ConsentPurpose> findTopByPurposeCodeAndDeletedFalseOrderByVersionDesc(String purposeCode);
 
 	/** The latest version of every code. */
 	@Query("select p from ConsentPurpose p where p.deleted = false and p.version = (select max(q.version) "

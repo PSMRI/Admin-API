@@ -48,3 +48,10 @@ logs/
 test-results/
 playwright-report/
 playwright/.cache/
+
+# Local AI tooling and spec documents
+.claude/
+.specify/
+/specs/
+CLAUDE.md
+CLAUDE.local.md
