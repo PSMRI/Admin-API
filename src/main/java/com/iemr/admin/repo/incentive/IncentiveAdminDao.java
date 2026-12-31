@@ -143,6 +143,46 @@ public class IncentiveAdminDao {
 				.setParameter("by", updatedBy).setParameter("id", activityId).executeUpdate();
 	}
 
+	/** One master activity (id, activityName, groupName, stateCode, isDeleted), or null. */
+	@SuppressWarnings("unchecked")
+	public Map<String, Object> activityById(Long id) {
+		List<Map<String, Object>> r = rows(em.createNativeQuery("SELECT a.id, a.activity_name, a.group_name, "
+				+ "a.state_code, a.is_deleted FROM db_iemr.m_incentive_activity a WHERE a.id = :id")
+				.setParameter("id", id).getResultList(), "id", "activityName", "groupName", "stateCode", "isDeleted");
+		return r.isEmpty() ? null : r.get(0);
+	}
+
+	/** True when another (not deleted) activity of the state has this name and group. */
+	public boolean activityExistsOther(String name, String group, Integer stateCode, Long id) {
+		Object n = em.createNativeQuery("SELECT COUNT(*) FROM db_iemr.m_incentive_activity WHERE activity_name = :name "
+				+ "AND group_name = :grp AND state_code <=> :stateCode AND id <> :id "
+				+ "AND (is_deleted IS NULL OR is_deleted = 0)").setParameter("name", name).setParameter("grp", group)
+				.setParameter("stateCode", stateCode).setParameter("id", id).getSingleResult();
+		return n != null && ((Number) n).longValue() > 0;
+	}
+
+	/**
+	 * Sets the given columns of one activity (column names come from IncentiveMasterEditService's
+	 * fixed list, never from the request) and updated_by / updated_date.
+	 */
+	public int updateActivity(Long id, Map<String, Object> columnValues, String updatedBy) {
+		StringBuilder sql = new StringBuilder("UPDATE db_iemr.m_incentive_activity SET ");
+		Map<String, Object> params = new LinkedHashMap<>();
+		int i = 0;
+		for (Map.Entry<String, Object> e : columnValues.entrySet()) {
+			if (!e.getKey().matches("[a-z_]+")) {
+				throw new IllegalArgumentException("Invalid column " + e.getKey());
+			}
+			sql.append(e.getKey()).append(" = :p").append(i).append(", ");
+			params.put("p" + i, e.getValue());
+			i++;
+		}
+		sql.append("updated_by = :by, updated_date = NOW() WHERE id = :id");
+		Query q = em.createNativeQuery(sql.toString());
+		params.forEach(q::setParameter);
+		return q.setParameter("by", updatedBy).setParameter("id", id).executeUpdate();
+	}
+
 	/** True when an activity of this name and group is already in the state's master (not deleted). */
 	public boolean activityExists(String name, String group, Integer stateCode) {
 		Object n = em.createNativeQuery("SELECT COUNT(*) FROM db_iemr.m_incentive_activity WHERE activity_name = :name "
