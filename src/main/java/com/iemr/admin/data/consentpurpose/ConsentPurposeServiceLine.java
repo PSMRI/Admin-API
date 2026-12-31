@@ -1,5 +1,5 @@
 /*
-* AMRIT – Accessible Medical Records via Integrated Technology 
+* AMRIT – Accessible Medical Records via Integrated Technologies 
 * Integrated EHR (Electronic Health Records) Solution 
 *
 * Copyright (C) "Piramal Swasthya Management and Research Institute" 
@@ -33,7 +33,7 @@ import jakarta.persistence.Table;
 import lombok.Data;
 
 /**
- * A service line a consent purpose applies to ({@code db_identity.cm_purpose_serviceline}, AMRIT-DB V44). One row per
+ * A service line a consent purpose applies to ({@code db_identity.cm_purpose_serviceline}). One row per
  * purpose code and service line, for every version of the purpose; a removed service line is soft-deleted and
  * restored if mapped again. Central only: consent capture and van sync do not read it.
  */

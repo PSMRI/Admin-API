@@ -1,5 +1,5 @@
 /*
-* AMRIT – Accessible Medical Records via Integrated Technology 
+* AMRIT – Accessible Medical Records via Integrated Technologies 
 * Integrated EHR (Electronic Health Records) Solution 
 *
 * Copyright (C) "Piramal Swasthya Management and Research Institute" 
@@ -27,7 +27,7 @@ import com.iemr.admin.data.consentpurpose.ConsentPurposeRequest;
 import com.iemr.admin.data.consentpurpose.ConsentPurposeView;
 
 /**
- * Consent purpose administration (Consent-API spec 015): purposes are configured from Admin-UI instead of seed
+ * Consent purpose administration: purposes are configured from Admin-UI instead of seed
  * scripts. Every method throws {@link ConsentPurposeException} for a request it refuses; nothing is then saved.
  */
 public interface ConsentPurposeService {

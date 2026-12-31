@@ -17,15 +17,20 @@ import org.mockito.ArgumentCaptor;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.iemr.admin.data.consentpurpose.ConsentPurposeRequest;
+import com.iemr.admin.data.consentpurpose.ConsentPurposeTranslationRequest;
+import com.iemr.admin.data.consentpurpose.ConsentPurposeTranslationView;
 import com.iemr.admin.data.consentpurpose.ConsentPurposeView;
 import com.iemr.admin.data.consentpurpose.ConsentPurposeView.ServiceLineView;
 import com.iemr.admin.service.consentpurpose.ConsentPurposeException;
 import com.iemr.admin.service.consentpurpose.ConsentPurposeService;
+import com.iemr.admin.service.consentpurpose.ConsentPurposeTranslationService;
 
 /** Unit tests for {@link ConsentPurposeController}: JSON in and out, and how refusals are reported. */
 class ConsentPurposeControllerTest {
 
 	private ConsentPurposeService service;
+
+	private ConsentPurposeTranslationService translationService;
 
 	private ConsentPurposeController controller;
 
@@ -35,7 +40,8 @@ class ConsentPurposeControllerTest {
 	@BeforeEach
 	void setUp() {
 		service = mock(ConsentPurposeService.class);
-		controller = new ConsentPurposeController(service);
+		translationService = mock(ConsentPurposeTranslationService.class);
+		controller = new ConsentPurposeController(service, translationService);
 	}
 
 	private static JsonObject json(String response) {
@@ -132,5 +138,42 @@ class ConsentPurposeControllerTest {
 
 		assertEquals(5000, out.get("statusCode").getAsInt());
 		assertTrue(out.get("errorMessage").getAsString().contains("purposeCode"));
+	}
+
+	@Test
+	void getTranslationsPassesTheCode() {
+		when(translationService.getTranslations("P-TELE"))
+				.thenReturn(List.of(new ConsentPurposeTranslationView("hi", "Tele", null)));
+		when(translationService.getTranslations(null)).thenThrow(new ConsentPurposeException("purposeCode is required"));
+
+		JsonObject out = json(controller.getTranslations("{\"purposeCode\":\"P-TELE\"}"));
+
+		assertEquals(200, out.get("statusCode").getAsInt());
+		assertTrue(out.get("data").toString().contains("Tele"));
+		assertEquals(5000, json(controller.getTranslations(null)).get("statusCode").getAsInt());
+		assertEquals(5000, json(controller.getTranslations("")).get("statusCode").getAsInt());
+	}
+
+	@Test
+	void saveTranslationsPassesTheBody() {
+		when(translationService.saveTranslations(any()))
+				.thenReturn(List.of(new ConsentPurposeTranslationView("hi", "Tele", null)));
+
+		JsonObject out = json(controller.saveTranslations("{\"purposeCode\":\"P-TELE\",\"createdBy\":\"admin\","
+				+ "\"translations\":[{\"languageCode\":\"hi\",\"name\":\"Tele\"}]}"));
+
+		assertEquals(200, out.get("statusCode").getAsInt());
+		ArgumentCaptor<ConsentPurposeTranslationRequest> captor = ArgumentCaptor
+				.forClass(ConsentPurposeTranslationRequest.class);
+		verify(translationService).saveTranslations(captor.capture());
+		assertEquals("hi", captor.getValue().getTranslations().get(0).getLanguageCode());
+	}
+
+	@Test
+	void saveTranslationsReportsRefusalsAndFailures() {
+		when(translationService.saveTranslations(null)).thenThrow(new ConsentPurposeException("required"));
+
+		assertEquals(5000, json(controller.saveTranslations(null)).get("statusCode").getAsInt());
+		assertTrue(json(controller.saveTranslations("{bad")).get("statusCode").getAsInt() >= 5000);
 	}
 }
