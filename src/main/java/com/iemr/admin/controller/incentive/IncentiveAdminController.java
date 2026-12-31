@@ -37,6 +37,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.iemr.admin.service.incentive.IncentiveAdminService;
+import com.iemr.admin.service.incentive.IncentiveMasterEditService;
 import com.iemr.admin.service.incentive.IncentiveSsdService;
 import com.iemr.admin.utils.CookieUtil;
 import com.iemr.admin.utils.JwtUtil;
@@ -60,11 +61,14 @@ public class IncentiveAdminController {
 
 	private final IncentiveAdminService service;
 	private final IncentiveSsdService ssdService;
+	private final IncentiveMasterEditService editService;
 	private final JwtUtil jwtUtil;
 
-	public IncentiveAdminController(IncentiveAdminService service, IncentiveSsdService ssdService, JwtUtil jwtUtil) {
+	public IncentiveAdminController(IncentiveAdminService service, IncentiveSsdService ssdService,
+			IncentiveMasterEditService editService, JwtUtil jwtUtil) {
 		this.service = service;
 		this.ssdService = ssdService;
+		this.editService = editService;
 		this.jwtUtil = jwtUtil;
 	}
 
@@ -117,6 +121,14 @@ public class IncentiveAdminController {
 				body.get("ssdActivityId") == null ? null
 						: Integer.valueOf(body.get("ssdActivityId").toString().split("\\.")[0]),
 				userName(request)));
+	}
+
+	@Operation(summary = "Edit one incentive master activity: {id, and any of activityName, description, rate, "
+			+ "paymentParameter, groupName, groupCategoryName, fmrCode, fmrCodeOld, stateActivityCode, "
+			+ "isDefaultActivity, isDeleted}; only the fields sent are changed")
+	@PostMapping(value = "/master/update", headers = "Authorization", produces = "application/json")
+	public String masterUpdate(@RequestBody Map<String, Object> body, HttpServletRequest request) {
+		return respond("incentive master update", () -> editService.update(body, userName(request)));
 	}
 
 	@Operation(summary = "Add an SSD activity to the incentive master: {ssdActivityId, activityName, description, "
